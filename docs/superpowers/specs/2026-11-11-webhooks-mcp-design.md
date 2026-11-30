@@ -3,13 +3,13 @@
 Date: 2026-11-11. Status: approved by the owner; implemented and deployed (2026-11-12). Section 6 is the
 rationale for the listener's behaviour; the frozen contract values live in `docs/contracts.md`.
 
-Amended 2026-11-24 for single sign-on (6.7): **specified, not built.** The source of truth for the shared design is
+Amended 2026-11-24 for single sign-on (6.7): **built (#17) and running in `oauth` on the edge since 2026-11-30.** The source of truth for the shared design is
 `davcs86/homelab-edge` `docs/superpowers/specs/2026-11-23-authelia-sso-respec.md` (decisions 4, 5, 16; § 4.6; § 5;
 phase P4). Decision 16 changed on 2026-11-24 (owner): the service authorizes by issuer, audience and the `webhooks-mcp`
 scope only, with no `(iss, sub)` allowlist (SSO spec decision 16 as amended). Amended 2026-11-27 (owner, SSO spec
 decisions 16 and 21 as amended, § 3 "Signing keys", § 4.11): no token is verified on a key set older than
-`JWKS_MAX_AGE_SECONDS`, and the edge registers one client, Claude.ai's. Until an image with 6.7 ships
-and the edge sets `AUTH_MODE`, the service behaves exactly as below.
+`JWKS_MAX_AGE_SECONDS`, and the edge registers one client, Claude.ai's. The service behaves as below whenever
+`AUTH_MODE` is `static`, the default.
 
 Spans three repositories: `davcs86/webhooks-mcp` (the service), `davcs86/homelab-edge` (its deployment
 on the edge droplet), `davcs86/xstockstrat` (the first publisher).
@@ -344,9 +344,9 @@ a `sub` (Rule 5) **(call)**.
 
 **Transition** (P4): the edge sets `static+oauth` → the one consumer that sends `MCP_AUTH_KEY` today, the Claude.ai
 connector, moves to `webhooks-mcp-claude` (the edge's access logs show no other, homelab-edge `sso.md` § 6b) → the edge
-sets `oauth` and stops passing `MCP_AUTH_KEY`. The SOPS key is retired only after P4 passes, so until then going back to
-`static+oauth` is a revert of that one edge change (the mode and the key together). Once the key is retired, no image
-older than 6.7 can be redeployed: it refuses to start without `MCP_AUTH_KEY`.
+sets `oauth` and stops passing `MCP_AUTH_KEY`. Done 2026-11-30 (homelab-edge SSO spec § 11, P4 record); the edge's key is
+retired, so going back to a static key needs a new one. No image older than 6.7 can be redeployed: it refuses to start
+without `MCP_AUTH_KEY`.
 
 **Tests** (written first, `pytest -W error`, no network): a stub issuer inside the test process (a generated RSA key,
 its JWKS and discovery document served through an injected fetcher). Cases: every row of the mode table; each refusal
