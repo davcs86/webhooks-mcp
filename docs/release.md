@@ -7,8 +7,9 @@ summary (`.github/workflows/ci.yml`, job `image`). The edge keeps running the di
 
 A change is live only after a second PR, in `davcs86/homelab-edge`, that pins the new digest:
 
-1. That repo's `bump-webhooks-mcp` workflow opens it: daily, or at once with **Actions → bump-webhooks-mcp → Run
-   workflow** there. It keeps one branch (`bump/webhooks-mcp`) and one open PR, updated to the newest digest.
+1. That repo's `bump-tenants` workflow opens it: daily, or at once with **Actions → bump-tenants → Run
+   workflow** there, `tenant` set to `webhooks-mcp`. It keeps one branch (`bump/webhooks-mcp`) and one open PR,
+   updated to the newest digest.
 2. Only if it has not: replace the digest of `webhooks_mcp_image` in
    `inventories/prod/group_vars/all/versions.yml` and update its row in `docs/versions.md` (same PR), using
    the digest from the `image` job of the `main` run here.
