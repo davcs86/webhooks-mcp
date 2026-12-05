@@ -1,7 +1,7 @@
 # webhooks-mcp — frozen contracts
 
 The cross-repo contracts between this service (`davcs86/webhooks-mcp`), its deployment
-(`davcs86/homelab-edge`) and its first publisher (`davcs86/xstockstrat`). Changing any value here means:
+(`davcs86/homelab-node-edge`, deploying from the owner's private config repo; its `edge-tenant.yml` is the manifest checked by `scripts/edge-manifest-test.sh`) and its first publisher (`davcs86/xstockstrat`). Changing any value here means:
 amend the spec (`docs/superpowers/specs/2026-11-11-webhooks-mcp-design.md` §6), get the owner's approval, and
 land the matching change in every consumer named in the last column. Never change one repo alone.
 

@@ -4,7 +4,7 @@ Derived by `/context-constitution` (context-forge) on 2026-11-14; last refreshed
 `claude/context-constitution-parity-zggeq3` at commit `1a7b63c` — the repo state this analysis reflects; a
 later `refresh` reruns against a newer commit. This file captures the **non-obvious**: patterns this repo
 follows but never wrote down, the places that break those patterns, the contracts with
-`davcs86/homelab-edge` and `davcs86/xstockstrat`, and the scars behind them. These are the things an agent
+the edge (`davcs86/homelab-node-edge`) and `davcs86/xstockstrat`, and the scars behind them. These are the things an agent
 would otherwise miss and get wrong. It does **not** restate `CLAUDE.md`, `docs/contracts.md` or CI (see
 `## Pointers`).
 
@@ -43,11 +43,11 @@ exceptions (listener ports, `_MAX_SEQ`); see `## Resolved` in the findings log.
   the bearer key gates every call in static mode (owner answer 2026-11-14; the edge now runs `AUTH_MODE=oauth`, where a token does). Don't re-enable it without the edge's host list, and
   don't treat this as a template for an unproxied listener. Evidence: `src/webhooks_mcp/mcp_app.py#build_mcp_app`.
 - **`X-Forwarded-For` is trusted unconditionally, which is correct only behind the edge.** uvicorn runs with
-  `proxy_headers=False` and the app takes the first XFF entry. homelab-edge Caddy configures no `trusted_proxies`,
+  `proxy_headers=False` and the app takes the first XFF entry. the edge's Caddy configures no `trusted_proxies`,
   so it overwrites any inbound XFF and leaves a single entry (C5, confirmed from both sides). Never configure
   `trusted_proxies` on the ingest site, and never expose 9101 without Caddy: either makes `source_ip` spoofable.
   Evidence: `src/webhooks_mcp/ingest_app.py#_source_ip`, `src/webhooks_mcp/main.py#_server` ("proxy_headers=False");
-  homelab-edge `tenants/webhooks-mcp/manifest.yml#routes.ingest`, `#routes.mcp`.
+  `edge-tenant.yml#routes.ingest`, `#routes.mcp`.
 - **Idempotency lasts only as long as the original row.** `_insert_row` dedups by looking up a stored row. Once TTL,
   the per-name cap or the byte budget evicts the original, a late redelivery from xstockstrat's backoff becomes a
   *new* `201` event. Evidence: `src/webhooks_mcp/store.py#_insert_row`.

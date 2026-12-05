@@ -43,8 +43,10 @@ Human overview and the full HTTP/MCP surface: `README.md`.
 ## Rules
 
 1. **Ports, paths, env var names, response codes and tool names are a contract** with
-   `davcs86/homelab-edge` (deployment) and `davcs86/xstockstrat` (publisher). Never change one here
-   alone; the values and the change procedure are in `docs/contracts.md`.
+   the edge (`davcs86/homelab-node-edge`, deploying from the owner's private config repo) and
+   `davcs86/xstockstrat` (publisher). Never change one here alone; the values and the change procedure are in
+   `docs/contracts.md`. `edge-tenant.yml` is the edge's machine-readable form of them (`scripts/edge-manifest-test.sh`):
+   change both in the same PR.
 2. **Constants live only in `src/webhooks_mcp/constants.py`.** No literal TTL, cap or limit elsewhere.
    Exceptions: contract values from `docs/contracts.md` (the listener ports) and fixed platform limits
    (the SQLite INTEGER ceiling `mcp_app.py#_MAX_SEQ`).
