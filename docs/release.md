@@ -3,15 +3,16 @@
 Merging to `main` deploys **nothing**. CI builds, smoke-tests and pushes `ghcr.io/davcs86/webhooks-mcp:<sha>`
 (and moves the tag `main` to it) and prints `ghcr.io/davcs86/webhooks-mcp@sha256:…` in the `image` job's
 summary (`.github/workflows/ci.yml`, job `image`). The edge keeps running the digest pinned in
-`davcs86/homelab-edge` until that pin is changed.
+the owner's private config repo until that pin is changed.
 
-A change is live only after a second PR, in `davcs86/homelab-edge`, that pins the new digest:
+A change is live only after a second PR, in that config repo, that pins the new digest:
 
-1. That repo's `bump-tenants` workflow opens it: daily, or at once with **Actions → bump-tenants → Run
+1. The platform's `bump-tenants` workflow opens it: daily, or at once with **Actions → bump-tenants → Run
    workflow** there, `tenant` set to `webhooks-mcp`. It keeps one branch (`bump/webhooks-mcp`) and one open PR,
-   updated to the newest digest.
+   updated to the newest digest, and carries this repo's `edge-tenant.yml` as it was at the image's commit (the
+   edge's manifest for this app; a commit without the file is not bumped).
 2. Only if it has not: replace the digest of `webhooks_mcp_image` in
-   `inventories/prod/group_vars/all/versions.yml` and update its row in `docs/versions.md` (same PR), using
+   `inventory/group_vars/all/tenant-versions.yml` and update its row in `docs/tenant-versions.md` (same PR), using
    the digest from the `image` job of the `main` run here.
 3. After that PR merges, the owner runs **Actions → deploy** (`tailnet`) there. Stored events survive: the
    data volume is kept.
