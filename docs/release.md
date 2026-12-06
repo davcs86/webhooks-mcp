@@ -9,7 +9,7 @@ A change is live only after a second PR, in that config repo, that pins the new 
 
 1. The platform's `bump-tenants` workflow opens it: daily, or at once with **Actions → bump-tenants → Run
    workflow** there, `tenant` set to `webhooks-mcp`. It keeps one branch (`bump/webhooks-mcp`) and one open PR,
-   updated to the newest digest, and carries this repo's `edge-tenant.yml` as it was at the image's commit (the
+   updated to the newest digest, and carries this repo's `platform-tenant.yml` as it was at the image's commit (the
    edge's manifest for this app; a commit without the file is not bumped).
 2. Only if it has not: replace the digest of `webhooks_mcp_image` in
    `inventory/group_vars/all/tenant-versions.yml` and update its row in `docs/tenant-versions.md` (same PR), using
