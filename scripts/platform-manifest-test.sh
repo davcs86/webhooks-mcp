@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# edge-tenant.yml against the platform's manifest schema (the release pinned below), and every port it names against
+# platform-tenant.yml against the platform's manifest schema (the release pinned below), and every port it names against
 # the EXPOSE lines of its service's Dockerfile. Needs python3 with PyYAML and jsonschema, and network access.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -10,7 +10,7 @@ dockerfiles="app=Dockerfile"
 
 schema="$(mktemp)"
 trap 'rm -f "$schema"' EXIT
-curl -fsSL "https://raw.githubusercontent.com/davcs86/homelab-node-edge/${platform_tag}/schemas/tenant-manifest.schema.json" -o "$schema"
+curl -fsSL "https://raw.githubusercontent.com/davcs86/homelab-platform/${platform_tag}/schemas/tenant-manifest.schema.json" -o "$schema"
 
 SCHEMA="$schema" DOCKERFILES="$dockerfiles" python3 - <<'PY'
 import json
@@ -21,7 +21,7 @@ import sys
 import yaml
 from jsonschema import Draft202012Validator
 
-manifest = yaml.safe_load(open("edge-tenant.yml"))
+manifest = yaml.safe_load(open("platform-tenant.yml"))
 problems = sorted(f"{'.'.join(map(str, e.absolute_path)) or '(root)'}: {e.validator}"
                   for e in Draft202012Validator(json.load(open(os.environ["SCHEMA"]))).iter_errors(manifest))
 dockerfile = dict(pair.split("=", 1) for pair in os.environ["DOCKERFILES"].split())
@@ -58,6 +58,6 @@ for where, service, port in named:
         problems.append(f"{where}: port {port} is not exposed by {dockerfile[image]}")
 for line in problems:
     print(f"FAIL: {line}")
-print(f"edge-manifest-test: {len(named)} ports checked, {len(problems)} problems")
+print(f"platform-manifest-test: {len(named)} ports checked, {len(problems)} problems")
 sys.exit(1 if problems else 0)
 PY

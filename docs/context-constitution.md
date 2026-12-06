@@ -4,7 +4,7 @@ Derived by `/context-constitution` (context-forge) on 2026-11-14; last refreshed
 `claude/context-constitution-parity-zggeq3` at commit `1a7b63c` — the repo state this analysis reflects; a
 later `refresh` reruns against a newer commit. This file captures the **non-obvious**: patterns this repo
 follows but never wrote down, the places that break those patterns, the contracts with
-the edge (`davcs86/homelab-node-edge`) and `davcs86/xstockstrat`, and the scars behind them. These are the things an agent
+the edge (`davcs86/homelab-platform`) and `davcs86/xstockstrat`, and the scars behind them. These are the things an agent
 would otherwise miss and get wrong. It does **not** restate `CLAUDE.md`, `docs/contracts.md` or CI (see
 `## Pointers`).
 
@@ -47,7 +47,7 @@ exceptions (listener ports, `_MAX_SEQ`); see `## Resolved` in the findings log.
   so it overwrites any inbound XFF and leaves a single entry (C5, confirmed from both sides). Never configure
   `trusted_proxies` on the ingest site, and never expose 9101 without Caddy: either makes `source_ip` spoofable.
   Evidence: `src/webhooks_mcp/ingest_app.py#_source_ip`, `src/webhooks_mcp/main.py#_server` ("proxy_headers=False");
-  `edge-tenant.yml#routes.ingest`, `#routes.mcp`.
+  `platform-tenant.yml#routes.ingest`, `#routes.mcp`.
 - **Idempotency lasts only as long as the original row.** `_insert_row` dedups by looking up a stored row. Once TTL,
   the per-name cap or the byte budget evicts the original, a late redelivery from xstockstrat's backoff becomes a
   *new* `201` event. Evidence: `src/webhooks_mcp/store.py#_insert_row`.
