@@ -423,8 +423,8 @@ func TestServeRefusesBadOAuthSettingsNamingTheVariable(t *testing.T) {
 	for name, values := range cases {
 		for _, v := range values {
 			extra := map[string]string{name: v}
-			if name == "MCP_OAUTH_ISSUER" {
-				extra["OIDC_ISSUER"] = v // serve refuses two issuers first otherwise
+			if name == "MCP_OAUTH_ISSUER" && v != "" {
+				extra["OIDC_ISSUER"] = v // serve refuses two issuers first otherwise; an empty one falls back to OIDC_ISSUER
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			err := run(ctx, []string{"serve"}, serveEnv(t.TempDir(), extra), nil, io.Discard, io.Discard)
