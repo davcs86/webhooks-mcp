@@ -73,6 +73,17 @@ A tenant-kit service in Go: one process, the kit's internal API listener (8080, 
    allowed is `required` on an `optional` string: it marks an argument the legacy tool declared without a default,
    and still lets `""` reach the service's own check.
 
+## Invariants an edit can silently break
+
+- `events.seq` is `INTEGER PRIMARY KEY AUTOINCREMENT` (`api/internal/store/migrations/0001_events.sql`): never
+  reused, so `after_seq` cursors stay valid across eviction. A merged migration is never edited.
+- `Events.totalBytes` mirrors `SUM(payload_bytes) + RowOverheadBytes × rows`. `store.Open` sets it; after that it
+  changes only under `Events.mu` and only after commit (`Insert`, `Sweep`). Any new path that inserts or deletes
+  events must keep it in step.
+- An insert never evicts its own row (`evictOldest` takes `keepSeq`).
+- Tests inject the clock and the caps through `store.Options`; `api/internal/store` reads wall time only through
+  `Options.Now`.
+
 ## Context Guide
 
 Read only the row that matches the task.
