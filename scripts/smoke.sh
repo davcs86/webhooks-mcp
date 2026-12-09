@@ -110,7 +110,8 @@ minted="$(echo "$mint_reply" | grep -Eo 'minted\.smoke-[a-z2-7]+' | head -n 1 ||
 [ -n "$minted" ] || fail "mint_webhook_url returned no minted event name"
 code="$(status -X POST "$INGEST/hooks/$minted" -H 'Content-Type: application/json' -d '{"minted":true}')"
 [ "$code" = "201" ] || fail "POST ingest /hooks/{name}: expected 201, got $code"
-list_events "$minted" | grep -Eq '"minted": ?true' || fail "list_events lacks the minted payload"
+listed="$(list_events "$minted")"
+echo "$listed" | grep -Eq '"minted": ?true' || fail "list_events lacks the minted payload"
 
 docker restart "$NAME" >/dev/null
 wait_healthy
@@ -136,7 +137,8 @@ echo "$body" | grep -Fq "\"resource\":\"$RESOURCE\"" || fail "metadata lacks the
 resp="$(curl -sS -D - -o /dev/null -w '%{http_code}' -X POST "$MCP/mcp" | tr -d '\r')"
 code="${resp##*$'\n'}"
 [ "$code" = "401" ] || fail "POST /mcp without credentials (static+oauth): expected 401, got $code"
-echo "$resp" | grep -Fixq "www-authenticate: Bearer resource_metadata=\"$META_URL\"" \
+challenge="$(printf '%s\n' "$resp" | sed -n 's/^[Ww][Ww][Ww]-[Aa][Uu][Tt][Hh][Ee][Nn][Tt][Ii][Cc][Aa][Tt][Ee]: //p')"
+[ "$challenge" = "Bearer resource_metadata=\"$META_URL\"" ] \
   || fail "401 lacks WWW-Authenticate with resource_metadata"
 
 init="$(mcp_call '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}')"
