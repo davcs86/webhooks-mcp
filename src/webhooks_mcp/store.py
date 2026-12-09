@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from webhooks_mcp.clock import utcnow
 from webhooks_mcp.constants import (
     EVENT_TTL,
     LIST_NAMES_LIMIT,
@@ -55,10 +56,6 @@ CREATE TABLE IF NOT EXISTS minted_urls (
     expires_at TEXT NOT NULL
 );
 """
-
-
-def utcnow() -> datetime:
-    return datetime.now(UTC)
 
 
 def is_valid_event_name(name: str) -> bool:

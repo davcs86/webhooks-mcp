@@ -6,9 +6,9 @@ from typing import Any
 import jwt
 from mcp.server.auth.provider import AccessToken
 
+from webhooks_mcp.clock import utcnow
 from webhooks_mcp.constants import TOKEN_CLOCK_SKEW_SECONDS
 from webhooks_mcp.jwks import JwksCache
-from webhooks_mcp.store import utcnow
 
 _TYPS = ("at+jwt", "application/at+jwt")
 

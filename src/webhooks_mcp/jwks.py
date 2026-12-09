@@ -8,13 +8,13 @@ from urllib.parse import urlsplit
 import httpx2
 import jwt
 
+from webhooks_mcp.clock import utcnow
 from webhooks_mcp.constants import (
     JWKS_FETCH_TIMEOUT_SECONDS,
     JWKS_MAX_AGE_SECONDS,
     JWKS_MAX_RESPONSE_BYTES,
     JWKS_REFETCH_MIN_SECONDS,
 )
-from webhooks_mcp.store import utcnow
 
 
 class IssuerUnavailable(Exception):
