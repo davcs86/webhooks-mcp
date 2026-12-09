@@ -5,7 +5,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 	"time"
 
 	"github.com/davcs86/homelab-tenant-kit/go/acl"
+	"github.com/davcs86/homelab-tenant-kit/go/config"
 	"github.com/davcs86/homelab-tenant-kit/go/store"
 
 	aclfiles "github.com/davcs86/webhooks-mcp/api/acl"
@@ -337,6 +341,67 @@ func TestServeRefusesABadIngestBaseURLs(t *testing.T) {
 		cancel()
 		if err == nil || !strings.Contains(err.Error(), "INGEST_BASE_URLS") || (raw != "" && strings.Contains(err.Error(), raw)) {
 			t.Errorf("%q: err %v, want a refusal naming INGEST_BASE_URLS", raw, err)
+		}
+	}
+}
+
+// TestDataDirDefaultsToData: with DATA_DIR unset the store lives in /data (tests/test_config.py#test_from_env_ok).
+func TestDataDirDefaultsToData(t *testing.T) {
+	var s settings
+	if err := config.Load(func(string) string { return "" }, &s); err != nil {
+		t.Fatal(err)
+	}
+	if s.DataDir != "/data" {
+		t.Fatalf("DataDir %q, want /data", s.DataDir)
+	}
+}
+
+// TestServeFailsAndClosesTheStoreWhenAPortIsTaken: with 9101 held, serve returns an error naming the listener and
+// its port, and the store is closed: SQLite checkpoints and removes the -wal file only when its last connection closes
+// (tests/test_main.py#test_run_fails_and_closes_store_when_a_port_is_taken).
+func TestServeFailsAndClosesTheStoreWhenAPortIsTaken(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:9101")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	data := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = run(ctx, []string{"serve"}, serveEnv(data, nil), nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "ingest") || !strings.Contains(err.Error(), ":9101") {
+		t.Fatalf("err %v, want a refusal naming listener ingest and :9101", err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "webhooks-mcp.db")); err != nil {
+		t.Fatalf("the store was never opened: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(data, "webhooks-mcp.db-wal")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("webhooks-mcp.db-wal remains (%v): the store was not closed", err)
+	}
+}
+
+// TestServeRefusesADataDirItCannotUse: a DATA_DIR under a file, or (as a non-root user) a read-only one, refuses
+// start with an error naming the path (tests/test_main.py#test_run_refuses_to_start_when_store_cannot_open and the
+// unwritable and read-only DATA_DIR cases; the kit names the path, not the variable: Golden exceptions).
+func TestServeRefusesADataDirItCannotUse(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dirs := []string{filepath.Join(file, "data")}
+	if os.Geteuid() != 0 { // root ignores directory permissions
+		ro := filepath.Join(t.TempDir(), "ro")
+		if err := os.Mkdir(ro, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		dirs = append(dirs, ro)
+	}
+	for _, data := range dirs {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := run(ctx, []string{"serve"}, serveEnv(data, nil), nil, io.Discard, io.Discard)
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), data) {
+			t.Errorf("%s: err %v, want a refusal naming the path", data, err)
 		}
 	}
 }
