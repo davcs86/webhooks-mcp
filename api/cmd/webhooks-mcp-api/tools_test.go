@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/davcs86/homelab-tenant-kit/go/identity"
+	"github.com/davcs86/homelab-tenant-kit/go/mcp"
 	"github.com/davcs86/homelab-tenant-kit/go/store"
 
 	"github.com/davcs86/webhooks-mcp/api/internal/service"
@@ -120,7 +121,7 @@ var toolExceptions = map[string]struct{ text, basis string }{
 	"call_list_events_wrong_type":       {`Error executing tool list_events: INVALID_ARGUMENT: argument \"after_seq\": want integer, got string`, "§4.3.3, coercion"},
 	"call_list_events_quoted_integer":   {`Error executing tool list_events: INVALID_ARGUMENT: argument \"after_seq\": want integer, got string`, "§4.3.3, quoted integer"},
 	"call_list_events_unknown_argument": {`Error executing tool list_events: INVALID_ARGUMENT: unknown argument \"limit\"`, "§4.3.3, unknown argument"},
-	"call_list_events_huge_after_seq":   {`Error executing tool list_events: INVALID_ARGUMENT: unmarshal message: unmarshal into *webhooksmcpv1.ListEventsRequest: proto: (line 1:14): invalid value for int64 field afterSeq: 1180591620717411303424`, "OQ-4, integer outside int64"},
+	"call_list_events_huge_after_seq":   {`Error executing tool list_events: INVALID_ARGUMENT: argument \"after_seq\": fails the input schema's maximum`, "OQ-4, integer outside int64"},
 }
 
 // parseErrorCases are answered with a JSON-RPC parse error, not a tool error (Golden exceptions: NaN and Infinity).
@@ -172,7 +173,10 @@ func newToolEnv(t *testing.T) toolEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.srv = httptest.NewServer(h)
+	// As serve wires the MCP listener: the compat wire's cap also counts open connections.
+	env.srv = httptest.NewUnstartedServer(h)
+	mcp.ConnectionCap(env.srv.Config, mcpMaxConnections)
+	env.srv.Start()
 	t.Cleanup(env.srv.Close)
 	env.token = accessToken(t, db, roles, apiv1.PermEventRead)
 	return env
@@ -219,6 +223,10 @@ func (e toolEnv) send(t *testing.T, g golden) (int, http.Header, string) {
 	}
 	got = mintedName.ReplaceAllString(got, "minted.$1-{{suffix}}")
 	got = timestamp.ReplaceAllString(got, "{{expires_at}}")
+	// net/http's client moves a response's Connection: close into res.Close; put it back for the recorded headers.
+	if res.Close {
+		res.Header.Set("Connection", "close")
+	}
 	return res.StatusCode, res.Header, got
 }
 
@@ -344,7 +352,6 @@ func TestAbsentPageSizeIs20ExplicitZeroIs1(t *testing.T) {
 
 // TestMCPConnectionCapGolden replays http/connection_cap: with 199 other connections open, uvicorn answered 503.
 func TestMCPConnectionCapGolden(t *testing.T) {
-	t.Skip("pending the kit fix that makes mcp.Cap count open connections under compat, as uvicorn's limit_concurrency does; today it counts requests in flight, so 199 idle connections leave room")
 	env := newToolEnv(t)
 	g := readGolden(t, filepath.Join(goldensDir, "http", "connection_cap.json"))
 	addr := strings.TrimPrefix(env.srv.URL, "http://")

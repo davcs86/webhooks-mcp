@@ -1,10 +1,32 @@
 #!/usr/bin/env bash
 # tenantkit: generated, do not edit
 # Runs the API image hardened as the edge runs it and checks health, the admin CLI, signing in, the MCP listener and restarts.
+# The method, scope and tool it calls, and settings of the tenant's own, are from scripts/smoke-contract.sh.
 # Needs Linux, bash, curl and a Docker daemon.
 set -euo pipefail
 
 IMAGE="${1:?usage: smoke.sh <api-image>}"
+CONTRACT="$(dirname "$0")/smoke-contract.sh"
+[ -f "$CONTRACT" ] || { echo "FAIL contract: ${CONTRACT} is missing; it is yours: name your method, scope and tool (the setup-tenant skill)" >&2; exit 1; }
+# A contract written before SMOKE_ENV existed sets none.
+SMOKE_ENV=()
+# shellcheck source-path=SCRIPTDIR source=smoke-contract.sh
+. "$CONTRACT"
+for v in SMOKE_GUARDED_METHOD SMOKE_GUARDED_BODY SMOKE_MCP_SCOPE SMOKE_MCP_TOOL SMOKE_MCP_TOOL_ARGS; do
+  [ -n "${!v:-}" ] || { echo "FAIL contract: ${v} is empty or unset in ${CONTRACT}" >&2; exit 1; }
+done
+case "$SMOKE_MCP_TOOL_ARGS" in
+"{"*"}") ;;
+*) echo "FAIL contract: SMOKE_MCP_TOOL_ARGS in ${CONTRACT} is not a JSON object" >&2; exit 1 ;;
+esac
+# The tenant's own settings, as -e NAME=value for every docker run of the API image; an entry's value is never printed.
+TENANT_ENV=()
+for v in "${SMOKE_ENV[@]}"; do
+  case "${v%%=*}" in
+  "$v" | "" | [!A-Za-z_]* | *[!A-Za-z0-9_]*) echo "FAIL contract: SMOKE_ENV in ${CONTRACT} has an entry that is not NAME=value" >&2; exit 1 ;;
+  esac
+  TENANT_ENV+=(-e "$v")
+done
 PORT="${SMOKE_PORT:-18080}"
 MCP_PORT="${SMOKE_MCP_PORT:-18081}"
 MCP_OUT="$(mktemp)"
@@ -52,7 +74,7 @@ wait_healthy() {
 }
 
 admin() {
-  docker run -i --rm --network none "${HARDENED[@]}" -v "$VOLUME":/data "$IMAGE" admin "$@"
+  docker run -i --rm --network none "${HARDENED[@]}" -v "$VOLUME":/data "${TENANT_ENV[@]}" "$IMAGE" admin "$@"
 }
 
 user="$(docker inspect --format '{{.Config.User}}' "$IMAGE")"
@@ -65,7 +87,8 @@ base64 -d <<<"H4sIAAAAAAACAwsO9MksSVVIyy/KTSxRMGZgYmBkZHBQUGBgYGAEYiYGBADxWdD4hA
   gzip -dc >"${LEGACY}/webhooks-mcp.db"
 chmod 755 "$LEGACY"
 chmod 644 "${LEGACY}/webhooks-mcp.db"
-if out="$(docker run --rm --network none "${HARDENED[@]}" -v "${LEGACY}:/data:ro" -e INTERNAL_API_TOKEN="$TOKEN" "$IMAGE" 2>&1)"; then
+if out="$(docker run --rm --network none "${HARDENED[@]}" -v "${LEGACY}:/data:ro" -e INTERNAL_API_TOKEN="$TOKEN" \
+  "${TENANT_ENV[@]}" "$IMAGE" 2>&1)"; then
   fail "legacy data" "serve started on a legacy file under the kit's name"
 fi
 grep -q "/data/webhooks-mcp.db has tables and no tenantkit_schema_version" <<<"$out" || fail "legacy data" "the refusal does not name the file: ${out}"
@@ -76,7 +99,7 @@ pass "a legacy file under the kit's name refuses start"
 # no_importer, and serve stays up answering only /healthz, 503 with the code, on the kit's listeners.
 docker run -d --name "$NAME" "${HARDENED[@]}" -v "${IMPORT_VOLUME}:/data" -v "${LEGACY}:/legacy:ro" -e IMPORT_FROM=/legacy \
   -p "127.0.0.1:${PORT}:8080" -p "127.0.0.1:${MCP_PORT}:9100" -e INTERNAL_API_TOKEN="$TOKEN" \
-  "${SSO_ENV[@]}" "$IMAGE" >/dev/null
+  "${SSO_ENV[@]}" "${TENANT_ENV[@]}" "$IMAGE" >/dev/null
 status=""
 for _ in $(seq 1 30); do
   status="$(curl -sS -o "$IMPORT_OUT" -w '%{http_code}' "http://127.0.0.1:${PORT}/healthz" 2>/dev/null)" && break
@@ -102,7 +125,7 @@ pass "an import the stub cannot do refuses with no_importer and serves only /hea
 docker volume create "$VOLUME" >/dev/null
 docker run -d --name "$NAME" "${HARDENED[@]}" -v "$VOLUME":/data -p "127.0.0.1:${PORT}:8080" \
   -p "127.0.0.1:${MCP_PORT}:9100" \
-  -e INTERNAL_API_TOKEN="$TOKEN" "${SSO_ENV[@]}" "$IMAGE" >/dev/null
+  -e INTERNAL_API_TOKEN="$TOKEN" "${SSO_ENV[@]}" "${TENANT_ENV[@]}" "$IMAGE" >/dev/null
 wait_healthy "serve answers /healthz on a read-only root"
 
 logs="$(docker logs "$NAME" 2>&1)"
@@ -147,7 +170,7 @@ answer="$(printf '{"issuer":"%s","subject":"sub-x%s","username":"x%s","groups":[
   call tenantkit.identity.v1.SessionService/CreateOIDCSession 2>&1)" && fail "sign in" "a person in no role group signed in"
 pass "a person in no role group of this tenant is refused"
 
-echo '{}' | call "webhooks_mcp.v1.WebhooksMcpService/ListItems" "$session" >/dev/null || fail "guarded method" "exit $?"
+printf '%s\n' "$SMOKE_GUARDED_BODY" | call "$SMOKE_GUARDED_METHOD" "$session" >/dev/null || fail "guarded method" "exit $?"
 pass "a guarded method accepts the session"
 
 # mcp POSTs the JSON-RPC request $2 to the MCP listener with bearer $1 (none when empty) and prints the status.
@@ -173,22 +196,28 @@ meta="$(curl -fsS "http://127.0.0.1:${MCP_PORT}/.well-known/oauth-protected-reso
 grep -q '"groups"' <<<"$meta" || fail "mcp" "the protected-resource metadata does not list the groups scope"
 pass "the MCP listener's metadata asks for the groups scope"
 
-answer="$(echo '{"name":"smoke","scopes":["items.read"],"ttl":"3600s"}' |
+answer="$(printf '{"name":"smoke","scopes":["%s"],"ttl":"3600s"}\n' "$SMOKE_MCP_SCOPE" |
   call tenantkit.identity.v1.AccessTokenService/CreateToken "$session")" || fail "create token" "exit $?"
 access="$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' <<<"$answer")"
 [ -n "$access" ] || fail "create token" "no token in the answer"
-call_tool='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_items","arguments":{}}}'
-[ "$(mcp "$access" "$call_tool")" = 200 ] || fail "mcp" "tools/call list_items was not answered with 200"
+call_tool="$(printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"%s","arguments":%s}}' \
+  "$SMOKE_MCP_TOOL" "$SMOKE_MCP_TOOL_ARGS")"
+[ "$(mcp "$access" "$call_tool")" = 200 ] || fail "mcp" "tools/call ${SMOKE_MCP_TOOL} was not answered with 200"
 if ! grep -q '"result"' "$MCP_OUT" || grep -q '"isError": *true' "$MCP_OUT"; then
-  fail "mcp" "list_items failed: $(cat "$MCP_OUT")"
+  fail "mcp" "${SMOKE_MCP_TOOL} failed: $(cat "$MCP_OUT")"
 fi
-pass "an access token calls the list_items tool"
-unknown='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_items","arguments":{"smokeUnknown":1}}}'
+pass "an access token calls the ${SMOKE_MCP_TOOL} tool"
+# The same arguments and one the tool does not declare.
+known="${SMOKE_MCP_TOOL_ARGS#\{}"
+known="${known%\}}"
+case "$known" in *[![:space:]]*) known+="," ;; esac
+unknown="$(printf '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"%s","arguments":{%s"smokeUnknown":1}}}' \
+  "$SMOKE_MCP_TOOL" "$known")"
 [ "$(mcp "$access" "$unknown")" = 200 ] || fail "mcp" "tools/call with an unknown argument was not answered with 200"
-if ! grep -q '"isError": *true' "$MCP_OUT" || ! grep -q 'Error executing tool list_items: INVALID_ARGUMENT: unknown argument \\"smokeUnknown\\"' "$MCP_OUT"; then
+if ! grep -q '"isError": *true' "$MCP_OUT" || ! grep -q 'Error executing tool '"${SMOKE_MCP_TOOL}"': INVALID_ARGUMENT: unknown argument \\"smokeUnknown\\"' "$MCP_OUT"; then
   fail "mcp" "an unknown argument was not refused: $(cat "$MCP_OUT")"
 fi
-pass "the list_items tool refuses an unknown argument"
+pass "the ${SMOKE_MCP_TOOL} tool refuses an unknown argument"
 
 docker restart "$NAME" >/dev/null
 wait_healthy "serve comes back after a restart"

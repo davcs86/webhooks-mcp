@@ -178,23 +178,28 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 				return app.Runtime{}, err
 			}
 			svc := service.New(db, log)
-			jobs, checks, err := tasks.List(svc, app.Deps{DB: db, Log: log, Getenv: getenv})
+			// Every setting of the kit's is checked before tenant code runs: tasks.List and listeners.List may refuse
+			// settings of their own, which must not hide the kit's refusal.
+			h, err := newAPIMux(db, roles, svc, s.InternalAPIToken, cfg.AuthMode, log, signIn...)
 			if err != nil {
 				return app.Runtime{}, err
 			}
-			h, err := newHandler(db, roles, svc, checks, s.InternalAPIToken, cfg.AuthMode, log, signIn...)
-			if err != nil {
-				return app.Runtime{}, err
-			}
-			servers := []*http.Server{{Addr: listenAddr, Handler: h, ReadHeaderTimeout: readHeaderTimeout}}
 			m, err := newMCPHandler(db, roles, svc, ms, accounts, log)
 			if err != nil {
 				return app.Runtime{}, err
 			}
+			jobs, checks, err := tasks.List(svc, app.Deps{DB: db, Log: log, Getenv: getenv})
+			if err != nil {
+				return app.Runtime{}, err
+			}
+			handleHealthz(h, db, checks)
+			servers := []*http.Server{{Addr: listenAddr, Handler: h, ReadHeaderTimeout: readHeaderTimeout}}
 			servers = append(servers, &http.Server{
 				Addr: mcpListenAddr, Handler: m, ReadHeaderTimeout: readHeaderTimeout,
 				ReadTimeout: mcpReadTimeout, WriteTimeout: mcpWriteTimeout, IdleTimeout: mcpIdleTimeout,
 			})
+			// As uvicorn's limit_concurrency, the compat wire's cap also counts open connections, each request's own.
+			mcp.ConnectionCap(servers[len(servers)-1], mcpMaxConnections)
 			tenant, err := listeners.List(svc, app.Deps{DB: db, Log: log, Getenv: getenv, Checks: append([]health.Check{db.Check()}, checks...)})
 			if err != nil {
 				return app.Runtime{}, err
@@ -298,6 +303,22 @@ func checkListeners(got []app.Listener) error {
 // newHandler serves the tenant's RPCs and the kit's session, admin and access-token services behind one
 // interceptor chain, and /healthz. signIn configures the session service (sessionsvc.WithOIDC, sessionsvc.WithLDAP).
 func newHandler(db *store.DB, roles acl.RoleSet, svc *service.Service, checks []health.Check, internalToken, authMode string, log *slog.Logger, signIn ...sessionsvc.Option) (http.Handler, error) {
+	mux, err := newAPIMux(db, roles, svc, internalToken, authMode, log, signIn...)
+	if err != nil {
+		return nil, err
+	}
+	handleHealthz(mux, db, checks)
+	return mux, nil
+}
+
+// handleHealthz serves the API listener's /healthz: the store check, then tasks.List's checks.
+func handleHealthz(mux *http.ServeMux, db *store.DB, checks []health.Check) {
+	mux.Handle("GET /healthz", health.Handler(append([]health.Check{db.Check()}, checks...)...))
+}
+
+// newAPIMux is newHandler without /healthz: serve builds it, checking the kit's settings, before tasks.List returns
+// the checks /healthz runs.
+func newAPIMux(db *store.DB, roles acl.RoleSet, svc *service.Service, internalToken, authMode string, log *slog.Logger, signIn ...sessionsvc.Option) (*http.ServeMux, error) {
 	internal, err := rpc.InternalTokenAuthenticator(internalToken)
 	if err != nil {
 		return nil, fmt.Errorf("config: INTERNAL_API_TOKEN: %w", err)
@@ -327,7 +348,6 @@ func newHandler(db *store.DB, roles acl.RoleSet, svc *service.Service, checks []
 	mux.Handle(identityv1connect.NewSessionServiceHandler(sessionService, chain))
 	mux.Handle(identityv1connect.NewAdminServiceHandler(admin, chain))
 	mux.Handle(identityv1connect.NewAccessTokenServiceHandler(admin, chain))
-	mux.Handle("GET /healthz", health.Handler(append([]health.Check{db.Check()}, checks...)...))
 	return mux, nil
 }
 

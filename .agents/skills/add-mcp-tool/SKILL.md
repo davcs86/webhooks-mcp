@@ -31,7 +31,7 @@ happen once, in the chain. There is no tool handler to write, and never write on
 In `tenantkit.yaml`'s `mcp:`; each needs the `mcp` part, and `go tool tenantkit upgrade` applies a change.
 
 - `max_connections` (default 0, no cap): the requests in flight on the listener, `/healthz` and the metadata
-  included. Above it the listener answers a plain-text 503, `Service Unavailable`, as uvicorn's `limit_concurrency`
+  included; under `wire: compat`, also the open connections, the requesting one included, as uvicorn counts them. Above it the listener answers a plain-text 503, `Service Unavailable`, as uvicorn's `limit_concurrency`
   does.
 - `advertised_scopes` (default none; needs `sso`): scopes added after the others in the protected-resource
   metadata's `scopes_supported` (after the role set's scopes) and in the `insufficient_scope` challenge (after the
@@ -161,4 +161,6 @@ go tool tenantkit check
 
 All pass, including your test through MCP and its refusal, and `gen/<pkg>/v1/mcp_tools.gen.json` lists the tool with
 its description. `scripts/smoke.sh <image>` then calls a tool, sends it an unknown argument and reads `/healthz`
-through the image, on the configured port and wire.
+through the image, on the configured port and wire. The tool, its arguments and the token's scope are yours, in
+`scripts/smoke-contract.sh` (the sample's `list_items` until you change them); when you remove the sample, name a tool
+of your own there, as the `setup-tenant` skill describes.

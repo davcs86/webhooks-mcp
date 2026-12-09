@@ -89,7 +89,7 @@ Left out, each key keeps the tenant kit v1.0.0 generated. Changing one in an exi
 ## Listeners, tasks and health checks
 
 Three files are yours, written once with a default that does nothing; `tenantkit upgrade` writes each only when it is
-absent:
+absent and newer than the kit the tenant last upgraded from, so a file you deleted is not written back:
 
 - `api/internal/listeners/listeners.go`: `List` returns an `app.Listener` per entry of `listeners`, with a `Handler`
   (HTTP) or a `Serve` func given the socket (any other protocol). `serve` starts them after migrations beside the
@@ -100,6 +100,25 @@ absent:
   budget. A task that returns before shutdown, `nil` included, or panics stops `serve` with an error. The checks join
   the store's on the API's `/healthz`; a listener answers its own health from `Deps.Checks` with `health.Evaluate`.
 - `api/internal/legacy/import.go`: the one-time import (the `add-migration` skill).
+
+## The smoke test's contract
+
+`scripts/smoke.sh` is the kit's, but what it calls of your contract is yours: `scripts/smoke-contract.sh`, written
+with the generated sample's values, and by `tenantkit upgrade` only when it is absent and newer than the tenant's previous kit. When your proto replaces the
+sample service, set its variables to your own:
+
+- `SMOKE_GUARDED_METHOD` and `SMOKE_GUARDED_BODY`: a method the smoke's signed-in person may call
+  (`<pkg>.v1.<Service>/<Method>`) and its JSON request. That person holds the role that manages users, or else the
+  first role.
+- With `mcp`: `SMOKE_MCP_SCOPE`, a scope in `api/acl/roles.yaml` for that person's access token, and `SMOKE_MCP_TOOL`
+  and `SMOKE_MCP_TOOL_ARGS`, a tool the token may call and arguments it succeeds with: a JSON object on one line. The
+  smoke adds the argument `smokeUnknown` to them and expects the tool to refuse it.
+- `SMOKE_ENV` (default none): settings of your own that `serve` needs to start, a bash array of `NAME=value`
+  entries, such as `SMOKE_ENV=(REGION=eu)`. The smoke passes each with `-e` to every container it runs from the
+  API image. A contract written before `SMOKE_ENV` existed sets none, and the smoke runs as before.
+
+`scripts/smoke.sh <image>` stops before it starts a container when the file is missing, a variable is empty or an
+entry of `SMOKE_ENV` is not `NAME=value`.
 
 ## Check
 
