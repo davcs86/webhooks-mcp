@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "ok",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\": \"2.0\", \"id\": 30, \"method\": \"tools/call\", \"params\": {\"name\": \"wait_for_event\", \"arguments\": {\"event_name\": \"golden.calls\", \"timeout_s\": Infinity}}}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":30,\"result\":{\"content\":[{\"text\":\"Error executing tool wait_for_event: INVALID_ARGUMENT: timeout_s\",\"type\":\"text\"}],\"isError\":true}}"
+  }
+}

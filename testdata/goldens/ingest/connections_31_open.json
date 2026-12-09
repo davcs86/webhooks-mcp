@@ -1,0 +1,23 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ]
+    ],
+    "body": "{\"event_name\":\"golden.corpus\",\"payload\":1}",
+    "held_connections": 31
+  },
+  "response": {
+    "status": 503,
+    "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "connection": "close"
+    },
+    "body": "Service Unavailable"
+  },
+  "stored": null
+}

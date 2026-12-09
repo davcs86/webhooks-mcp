@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks/",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ]
+    ],
+    "body": "{\"event_name\":\"golden.corpus\",\"payload\":1}"
+  },
+  "response": {
+    "status": 307,
+    "headers": {
+      "location": "http://10.213.77.10:9101/hooks"
+    },
+    "body": ""
+  },
+  "stored": null
+}

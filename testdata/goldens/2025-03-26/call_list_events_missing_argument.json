@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "ok",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\": \"2.0\", \"id\": 22, \"method\": \"tools/call\", \"params\": {\"name\": \"list_events\", \"arguments\": {}}}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":22,\"result\":{\"content\":[{\"text\":\"Error executing tool list_events: 1 validation error for _list_eventsArguments\\nevent_name\\n  Field required [type=missing, input_value={}, input_type=dict]\\n    For further information visit https://errors.pydantic.dev/2.14/v/missing\",\"type\":\"text\"}],\"isError\":true}}"
+  }
+}

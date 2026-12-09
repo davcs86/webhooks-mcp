@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "ok",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-protocol-version": "2025-11-25"
+    },
+    "body": "{\"jsonrpc\": \"2.0\", \"id\": 21, \"method\": \"tools/call\", \"params\": {\"name\": \"list_events\", \"arguments\": {\"event_name\": \"golden.calls\", \"after_seq\": \"later\"}}}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":21,\"result\":{\"content\":[{\"text\":\"Error executing tool list_events: 1 validation error for _list_eventsArguments\\nafter_seq\\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='later', input_type=str]\\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing\",\"type\":\"text\"}],\"isError\":true}}"
+  }
+}

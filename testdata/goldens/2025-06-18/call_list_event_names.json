@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "ok",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-protocol-version": "2025-06-18"
+    },
+    "body": "{\"jsonrpc\": \"2.0\", \"id\": 34, \"method\": \"tools/call\", \"params\": {\"name\": \"list_event_names\", \"arguments\": {}}}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":34,\"result\":{\"content\":[{\"text\":\"{\\n  \\\"names\\\": [\\n    {\\n      \\\"event_name\\\": \\\"golden.calls\\\",\\n      \\\"count\\\": 3\\n    }\\n  ],\\n  \\\"truncated\\\": false\\n}\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"names\":[{\"event_name\":\"golden.calls\",\"count\":3}],\"truncated\":false}}}"
+  }
+}

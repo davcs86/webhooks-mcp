@@ -1,0 +1,26 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks/minted.ghost-abcdefghijkl",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "content-length",
+        "262145"
+      ]
+    ],
+    "body": "",
+    "raw": true
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"error\":\"unknown or expired webhook name\"}"
+  },
+  "stored": null
+}

@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks/golden.calls",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ]
+    ],
+    "body": "{}"
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"error\":\"unknown or expired webhook name\"}"
+  },
+  "stored": null
+}

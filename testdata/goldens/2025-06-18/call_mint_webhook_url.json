@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "ok",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-protocol-version": "2025-06-18"
+    },
+    "body": "{\"jsonrpc\": \"2.0\", \"id\": 32, \"method\": \"tools/call\", \"params\": {\"name\": \"mint_webhook_url\", \"arguments\": {\"label\": \"golden\"}}}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":32,\"result\":{\"content\":[{\"text\":\"{\\n  \\\"event_name\\\": \\\"minted.golden-{{suffix}}\\\",\\n  \\\"urls\\\": {\\n    \\\"default\\\": \\\"https://hooks.example/hooks/minted.golden-{{suffix}}\\\",\\n    \\\"staging\\\": \\\"http://hooks.staging.example:9101/hooks/minted.golden-{{suffix}}\\\"\\n  },\\n  \\\"expires_at\\\": \\\"{{expires_at}}\\\"\\n}\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"event_name\":\"minted.golden-{{suffix}}\",\"urls\":{\"default\":\"https://hooks.example/hooks/minted.golden-{{suffix}}\",\"staging\":\"http://hooks.staging.example:9101/hooks/minted.golden-{{suffix}}\"},\"expires_at\":\"{{expires_at}}\"}}}"
+  }
+}

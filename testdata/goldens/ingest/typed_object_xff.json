@@ -1,0 +1,30 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "x-forwarded-for",
+        "203.0.113.7"
+      ]
+    ],
+    "body": "{\"event_name\":\"golden.calls\",\"payload\":{\"n\":1,\"s\":\"caf\u00e9\"}}"
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"event_id\":\"{{event_id:1}}\",\"duplicate\":false}"
+  },
+  "stored": {
+    "payload": "{\"n\":1,\"s\":\"caf\u00e9\"}",
+    "payload_bytes": 19,
+    "source_ip": "203.0.113.7",
+    "idempotency_key": null
+  }
+}

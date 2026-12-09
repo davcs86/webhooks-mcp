@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "idempotency-key",
+        "kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk"
+      ]
+    ],
+    "body": "{"
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"error\":\"body is not valid JSON\"}"
+  },
+  "stored": null
+}

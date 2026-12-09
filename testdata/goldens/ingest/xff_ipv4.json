@@ -1,0 +1,30 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "x-forwarded-for",
+        "203.0.113.9"
+      ]
+    ],
+    "body": "{\"event_name\":\"golden.corpus\",\"payload\":1}"
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"event_id\":\"{{event_id:34}}\",\"duplicate\":false}"
+  },
+  "stored": {
+    "payload": "1",
+    "payload_bytes": 1,
+    "source_ip": "203.0.113.9",
+    "idempotency_key": null
+  }
+}

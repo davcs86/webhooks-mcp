@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "no_profile",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\", \"params\": {\"protocolVersion\": \"2025-11-25\", \"capabilities\": {}, \"clientInfo\": {\"name\": \"golden\", \"version\": \"1\"}}}"
+  },
+  "response": {
+    "status": 403,
+    "headers": {
+      "content-type": "application/json",
+      "www-authenticate": "Bearer error=\"insufficient_scope\", scope=\"webhooks-mcp groups openid profile\", resource_metadata=\"https://wm.example/.well-known/oauth-protected-resource/mcp\""
+    },
+    "body": "{\"error\":\"insufficient_scope\"}"
+  }
+}
