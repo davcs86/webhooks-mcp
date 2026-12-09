@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math"
 	"os"
@@ -931,5 +932,22 @@ func TestMigrationKeepsTodaysSchema(t *testing.T) {
 		if err := e.db.Reader().QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, idx).Scan(&n); err != nil || n != 1 {
 			t.Fatalf("index %s: %d, %v", idx, n, err)
 		}
+	}
+}
+
+// TestOpenRequiresWAL: the store refuses a database that is not in WAL mode, as the legacy store did; the kit asks
+// for WAL in its DSN, and SQLite keeps the old mode silently where WAL cannot be had.
+func TestOpenRequiresWAL(t *testing.T) {
+	ctx := context.Background()
+	if err := requireWAL(ctx, openKitDB(t, t.TempDir()).Writer()); err != nil {
+		t.Fatalf("the kit's database: %v", err)
+	}
+	plain, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "plain.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = plain.Close() })
+	if err := requireWAL(ctx, plain); err == nil || !strings.Contains(err.Error(), "wal") {
+		t.Fatalf("a rollback-journal database: %v, want a refusal naming wal", err)
 	}
 }
