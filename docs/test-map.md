@@ -15,8 +15,8 @@ are named in the note where they matter.
   - `dropped`, with the basis in the note (Python-only properties).
 - **Paths:**
   - `api/…` is the `kit` branch of webhooks-mcp.
-  - `kit/go/…` is the kit module `github.com/davcs86/homelab-tenant-kit/go@v1.0.1-0.20261209191259-c8ce9e7e5de3`
-    (as `go.mod` pins it; the kit tests cited from homelab-tenant-kit#28 are in it from that merge on).
+  - `kit/go/…` is the kit module `github.com/davcs86/homelab-tenant-kit/go` at the version `go.mod` pins (`go/v1.1.0`
+    from its tag on); the kit tests cited from homelab-tenant-kit#28 are in it from that merge on.
   - `goldens/…` is `testdata/goldens/…`. `goldens/<v>/x.json` means the file under all five protocol-version directories
     (`2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25`, `2026-07-28`).
 - **The replaying tests:**
