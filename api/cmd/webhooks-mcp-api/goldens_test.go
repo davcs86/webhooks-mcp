@@ -240,6 +240,27 @@ func goldenAuth(t *testing.T, iss *goldenIssuerServer, kind string) []string {
 // goldenIssuerServer is issuer.py in-process: discovery and keys over TLS, for auth.example only.
 type goldenIssuerServer struct {
 	key *rsa.PrivateKey
+
+	mu        sync.Mutex
+	requests  []string                             // paths requested, in order
+	discovery map[string]any                       // the discovery document, changeable before the first fetch
+	jwk       map[string]any                       // the one key in /jwks
+	override  map[string]func(http.ResponseWriter) // a path's answer instead of its document
+	delay     time.Duration                        // before each answer
+}
+
+// requested returns the paths requested so far.
+func (i *goldenIssuerServer) requested() []string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return slices.Clone(i.requests)
+}
+
+// set changes the issuer under its lock.
+func (i *goldenIssuerServer) set(f func(*goldenIssuerServer)) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	f(i)
 }
 
 var goldenKey = sync.OnceValues(func() (*rsa.PrivateKey, error) { return rsa.GenerateKey(rand.Reader, 2048) })
@@ -253,24 +274,45 @@ func startGoldenIssuer(t *testing.T, down bool) *goldenIssuerServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	iss := &goldenIssuerServer{key: key}
-	cert, pool := selfSignedCert(t, "auth.example")
-	documents := map[string]any{
-		"/.well-known/openid-configuration": map[string]any{"issuer": goldenIssuer, "jwks_uri": goldenIssuer + "/jwks"},
-		"/jwks": map[string]any{"keys": []any{map[string]any{
+	iss := &goldenIssuerServer{
+		key:       key,
+		discovery: map[string]any{"issuer": goldenIssuer, "jwks_uri": goldenIssuer + "/jwks"},
+		jwk: map[string]any{
 			"kty": "RSA", "kid": goldenKID, "use": "sig", "alg": "RS256",
 			"n": base64.RawURLEncoding.EncodeToString(key.N.Bytes()),
 			"e": base64.RawURLEncoding.EncodeToString(big.NewInt(int64(key.E)).Bytes()),
-		}}},
+		},
+		override: map[string]func(http.ResponseWriter){},
 	}
+	cert, pool := selfSignedCert(t, "auth.example")
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		doc, ok := documents[r.URL.Path]
-		if !ok {
-			http.NotFound(w, r)
-			return
+		iss.mu.Lock()
+		iss.requests = append(iss.requests, r.URL.Path)
+		delay, answer := iss.delay, iss.override[r.URL.Path]
+		var doc any
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			doc = maps.Clone(iss.discovery)
+		case "/jwks":
+			doc = map[string]any{"keys": []any{maps.Clone(iss.jwk)}}
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(doc)
+		iss.mu.Unlock()
+		if delay > 0 {
+			select {
+			case <-time.After(delay):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		switch {
+		case answer != nil:
+			answer(w)
+		case doc == nil:
+			http.NotFound(w, r)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(doc)
+		}
 	}))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
 	srv.StartTLS()
@@ -282,7 +324,7 @@ func startGoldenIssuer(t *testing.T, down bool) *goldenIssuerServer {
 	tr.Proxy = nil // the issuer is in-process; an HTTPS_PROXY in the environment must not carry it
 	var dialer net.Dialer
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if addr == goldenIssuerHost {
+		if strings.EqualFold(addr, goldenIssuerHost) { // host names are case-insensitive
 			if down {
 				return nil, errors.New("golden issuer down")
 			}
@@ -305,8 +347,16 @@ func (i *goldenIssuerServer) token(t *testing.T, kind string) string {
 	return i.tokenWith(t, kid, goldenTokenChanges[kind])
 }
 
-// tokenWith signs the ok token's claims changed by changes (nil drops a claim; exp is relative to now) under kid.
+// tokenWith signs the ok token's claims changed by changes (nil drops a claim; an int64 exp, nbf or iat is relative to
+// now) under kid.
 func (i *goldenIssuerServer) tokenWith(t *testing.T, kid string, changes map[string]any) string {
+	t.Helper()
+	return i.tokenWithHeader(t, map[string]any{"kid": kid}, changes)
+}
+
+// tokenWithHeader is tokenWith with the header {"alg":"RS256","typ":"at+jwt","kid":"golden-1"} changed by header
+// (nil drops a field).
+func (i *goldenIssuerServer) tokenWithHeader(t *testing.T, header, changes map[string]any) string {
 	t.Helper()
 	now := time.Now().Unix()
 	claims := map[string]any{
@@ -317,7 +367,7 @@ func (i *goldenIssuerServer) tokenWith(t *testing.T, kid string, changes map[str
 		switch {
 		case value == nil:
 			delete(claims, name)
-		case name == "exp":
+		case (name == "exp" || name == "nbf" || name == "iat") && isInt64(value):
 			claims[name] = now + value.(int64)
 		default:
 			claims[name] = value
@@ -330,7 +380,15 @@ func (i *goldenIssuerServer) tokenWith(t *testing.T, kid string, changes map[str
 		}
 		return base64.RawURLEncoding.EncodeToString(raw)
 	}
-	input := segment(map[string]string{"alg": "RS256", "typ": "at+jwt", "kid": kid}) + "." + segment(claims)
+	head := map[string]any{"alg": "RS256", "typ": "at+jwt", "kid": goldenKID}
+	for name, value := range header {
+		if value == nil {
+			delete(head, name)
+		} else {
+			head[name] = value
+		}
+	}
+	input := segment(head) + "." + segment(claims)
 	digest := sha256.Sum256([]byte(input))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, i.key, crypto.SHA256, digest[:])
 	if err != nil {
@@ -338,6 +396,8 @@ func (i *goldenIssuerServer) tokenWith(t *testing.T, kid string, changes map[str
 	}
 	return input + "." + base64.RawURLEncoding.EncodeToString(sig)
 }
+
+func isInt64(v any) bool { _, ok := v.(int64); return ok }
 
 // selfSignedCert is a certificate for host and a pool that trusts it alone.
 func selfSignedCert(t *testing.T, host string) (tls.Certificate, *x509.CertPool) {
