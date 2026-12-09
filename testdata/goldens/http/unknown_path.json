@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks",
+    "auth": "none",
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{}"
+  },
+  "response": {
+    "status": 404,
+    "headers": {
+      "content-type": "text/plain; charset=utf-8"
+    },
+    "body": "Not Found"
+  }
+}

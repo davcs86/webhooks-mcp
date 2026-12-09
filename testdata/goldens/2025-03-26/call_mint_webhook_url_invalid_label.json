@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "ok",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\": \"2.0\", \"id\": 33, \"method\": \"tools/call\", \"params\": {\"name\": \"mint_webhook_url\", \"arguments\": {\"label\": \"Golden!\"}}}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":33,\"result\":{\"content\":[{\"text\":\"Error executing tool mint_webhook_url: INVALID_ARGUMENT: label\",\"type\":\"text\"}],\"isError\":true}}"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/hooks/minted.corpus-{{suffix}}",
+    "headers": [],
+    "body": ""
+  },
+  "response": {
+    "status": 405,
+    "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "allow": "POST"
+    },
+    "body": "Method Not Allowed"
+  },
+  "stored": null
+}

@@ -1,0 +1,27 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks/minted.corpus-{{suffix}}",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ],
+      [
+        "content-length",
+        "1x"
+      ]
+    ],
+    "body": "{}",
+    "raw": true
+  },
+  "response": {
+    "status": 400,
+    "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "connection": "close"
+    },
+    "body": "Invalid HTTP request received."
+  },
+  "stored": null
+}

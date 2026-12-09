@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "GET",
+    "path": "/healthz",
+    "auth": "none",
+    "headers": {},
+    "body": ""
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"status\":\"ok\"}"
+  }
+}
