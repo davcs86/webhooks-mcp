@@ -75,7 +75,7 @@ check_oauth_wiring() {
   body="$(curl -sS -w '\n%{http_code}' "$MCP/.well-known/oauth-protected-resource/mcp")"
   code="${body##*$'\n'}"
   [ "$code" = "200" ] || fail "GET protected resource metadata ($mode): expected 200, got $code"
-  echo "$body" | grep -Fq "\"resource\":\"$RESOURCE\"" || fail "metadata lacks the configured resource ($mode)"
+  grep -Fq "\"resource\":\"$RESOURCE\"" <<<"$body" || fail "metadata lacks the configured resource ($mode)"
   resp="$(curl -sS -D - -o /dev/null -w '%{http_code}' -X POST "$MCP/mcp" | tr -d '\r')"
   code="${resp##*$'\n'}"
   [ "$code" = "401" ] || fail "POST /mcp without credentials ($mode): expected 401, got $code"
@@ -118,7 +118,7 @@ esac
 
 stored_pattern='"ok": ?true'
 listed="$(list_events smoke.test)"
-echo "$listed" | grep -Eq "$stored_pattern" || fail "list_events lacks the stored payload"
+grep -Eq "$stored_pattern" <<<"$listed" || fail "list_events lacks the stored payload"
 
 mint_reply="$(mcp_call '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mint_webhook_url","arguments":{"label":"smoke"}}}')" \
   || fail "mint_webhook_url call failed"
@@ -129,12 +129,12 @@ minted="${BASH_REMATCH[2]}"
 code="$(status -X POST "$INGEST$minted_path" -H 'Content-Type: application/json' -d '{"minted":true}')"
 [ "$code" = "201" ] || fail "POST ingest /hooks/{name}: expected 201, got $code"
 listed="$(list_events "$minted")"
-echo "$listed" | grep -Eq '"minted": ?true' || fail "list_events lacks the minted payload"
+grep -Eq '"minted": ?true' <<<"$listed" || fail "list_events lacks the minted payload"
 
 docker restart "$NAME" >/dev/null
 wait_healthy
 listed="$(list_events smoke.test)"
-echo "$listed" | grep -Eq "$stored_pattern" || fail "event lost across container restart"
+grep -Eq "$stored_pattern" <<<"$listed" || fail "event lost across container restart"
 
 start="$(date +%s)"
 rc="$(docker stop --time 10 "$NAME" >/dev/null && docker inspect --format '{{.State.ExitCode}}' "$NAME")"

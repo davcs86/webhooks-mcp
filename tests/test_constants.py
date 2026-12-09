@@ -37,4 +37,6 @@ def test_every_constant_has_a_consumer():
 
 def test_findings_log_states_the_constant_count():
     stated = re.findall(r"All (\d+) constants in `constants\.py`", FINDINGS.read_text())
-    assert stated == [str(len(_constants()))]
+    assert stated == [str(len(_constants()))], (
+        "findings log must say: All N constants in `constants.py`"
+    )
