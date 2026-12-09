@@ -49,11 +49,18 @@ Every request needs `Authorization: Bearer <credential>`; which credentials are 
 | `static+oauth` | the static key, or an access token as below | served |
 | `oauth` | an access token only | served |
 
-An access token is an RS256 JWT (`typ` `at+jwt`) from `OAUTH_ISSUER`, with `aud` `OAUTH_RESOURCE` and the
-`webhooks-mcp` scope. Without credentials, or with a refused one: 401 `{"error": "unauthorized"}`; in the OAuth modes
-`WWW-Authenticate` names the metadata URL (`GET /.well-known/oauth-protected-resource/mcp`, RFC 9728). A valid token
-without the scope: 403 `{"error": "insufficient_scope"}`. A token that needs a key while the issuer's keys cannot be
+An access token is an RS256 JWT (`typ` `at+jwt`) from `OAUTH_ISSUER`, with `aud` `OAUTH_RESOURCE` and the scopes
+`webhooks-mcp`, `groups`, `openid` and `profile`. Without credentials, or with a refused one: 401
+`{"error": "unauthorized"}`; in the OAuth modes `WWW-Authenticate` names the metadata URL
+(`GET /.well-known/oauth-protected-resource/mcp`, RFC 9728), whose `scopes_supported` lists those four. A valid token
+lacking any of the four: 403 `{"error": "insufficient_scope"}`, its challenge naming
+`scope="webhooks-mcp groups openid profile"`. A token that needs a key while the issuer's keys cannot be
 fetched and none fetched within the last hour are cached: 503 `{"error": "issuer unavailable"}`.
+
+In the OAuth modes the process logs one line of counts every hour and once at shutdown, counted since the previous
+line: `mcp auth outcomes: served=<n> scope_missing=<n> no_reader_group=<n> invalid=<n> missing=<n>
+issuer_unavailable=<n>`. `no_reader_group` counts served tokens whose `groups` claim lacks `webhooks-mcp-reader`; they
+are still served. The line holds no subject, token or group name. A static key is not counted.
 
 | Tool | Purpose |
 |---|---|

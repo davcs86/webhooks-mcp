@@ -19,7 +19,11 @@ routes:
   # Unauthenticated by design: tailnet-only, and the one private name the staging VM may reach.
   ingest: {service: app, port: 9101, staging_vm: allow, body_limit: 262144}
 oidc:
-  - {client: mcp, name: claude, route: mcp, scopes: [webhooks-mcp, offline_access], access_token: 5m, refresh_token: 720h}
+  - {client: mcp, name: claude, route: mcp, scopes: [webhooks-mcp, offline_access, openid, profile], groups: true, access_token: 5m, refresh_token: 720h}
+roles: [reader]
+# Declared for the kit rewrite (spec 7.1); the Python app reads no secret.
+secrets:
+  internal_api_token: {source: generated, kind: token, length: 48, min_length: 32}
 services:
   app:
     image: app

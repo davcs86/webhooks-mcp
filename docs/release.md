@@ -20,6 +20,16 @@ A change is live only after a second PR, in that config repo, that pins the new 
 Every merge to `main` publishes a new digest, so the bump PR also appears after a docs-, test- or CI-only
 merge; that one changes nothing on the edge and can wait for the next real change.
 
+## `release/legacy`
+
+Once the kit rewrite merges to `main`, a fix to the legacy (Python) image goes on the branch `release/legacy`, created
+from `main`'s head before that merge. CI pushes `ghcr.io/davcs86/webhooks-mcp:<sha>` from it and prints the digest in
+the `image` job's summary, but never moves `:main`, which stays with `main`'s builds. So the daily bump does not pick
+a legacy build: pin it explicitly in the config repo with **Actions → bump-tenants → Run workflow**, `tenant` set to
+`webhooks-mcp` and `digests` set to `<image key>=sha256:<digest>`, where the image key is the one the registry gives
+webhooks-mcp's image (`app` today) and the digest is the one from that `release/legacy` run. The bump carries
+`platform-tenant.yml` as it was at that commit. The owner then deploys as above.
+
 GHCR creates the package private on first push. The repo owner must set it to public once, because the edge
 pulls it without a credential (contract C7, `docs/contracts.md`).
 

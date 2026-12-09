@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, release/legacy]
 
 permissions:
   contents: read
@@ -45,7 +45,7 @@ jobs:
       - run: docker build --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t webhooks-mcp:ci .
       - run: scripts/smoke.sh webhooks-mcp:ci
       - name: Push to GHCR and print the digest
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/legacy')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -53,9 +53,11 @@ jobs:
           ref="ghcr.io/davcs86/webhooks-mcp:${GITHUB_SHA}"
           docker tag webhooks-mcp:ci "$ref"
           docker push "$ref"
-          # Moving tag: deployments pin by digest and use this only to discover the newest build.
-          docker tag webhooks-mcp:ci ghcr.io/davcs86/webhooks-mcp:main
-          docker push ghcr.io/davcs86/webhooks-mcp:main
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            # Moving tag: deployments pin by digest and use this only to discover the newest build.
+            docker tag webhooks-mcp:ci ghcr.io/davcs86/webhooks-mcp:main
+            docker push ghcr.io/davcs86/webhooks-mcp:main
+          fi
           sha="$(docker inspect --format '{{index .RepoDigests 0}}' "$ref")"
           digest="ghcr.io/davcs86/webhooks-mcp@${sha##*@}"
           echo "$digest"

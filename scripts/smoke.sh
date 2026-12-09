@@ -76,6 +76,8 @@ check_oauth_wiring() {
   code="${body##*$'\n'}"
   [ "$code" = "200" ] || fail "GET protected resource metadata ($mode): expected 200, got $code"
   grep -Fq "\"resource\":\"$RESOURCE\"" <<<"$body" || fail "metadata lacks the configured resource ($mode)"
+  grep -Fq '"scopes_supported":["webhooks-mcp","groups","openid","profile"]' <<<"$body" \
+    || fail "metadata lacks the four advertised scopes ($mode)"
   resp="$(curl -sS -D - -o /dev/null -w '%{http_code}' -X POST "$MCP/mcp" | tr -d '\r')"
   code="${resp##*$'\n'}"
   [ "$code" = "401" ] || fail "POST /mcp without credentials ($mode): expected 401, got $code"
