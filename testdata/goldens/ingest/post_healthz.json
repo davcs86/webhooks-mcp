@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/healthz",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ]
+    ],
+    "body": "{}"
+  },
+  "response": {
+    "status": 405,
+    "headers": {
+      "content-type": "text/plain; charset=utf-8",
+      "allow": "GET, HEAD"
+    },
+    "body": "Method Not Allowed"
+  },
+  "stored": null
+}

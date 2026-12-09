@@ -1,0 +1,20 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "ok",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-protocol-version": "2025-06-18"
+    },
+    "body": "{\"jsonrpc\": \"2.0\", \"id\": 13, \"method\": \"tools/call\", \"params\": {\"name\": \"list_events\", \"arguments\": {\"event_name\": \"golden.calls\", \"page_size\": 0}}}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":13,\"result\":{\"content\":[{\"text\":\"{\\n  \\\"events\\\": [\\n    {\\n      \\\"event_id\\\": \\\"{{event_id:1}}\\\",\\n      \\\"seq\\\": 1,\\n      \\\"event_name\\\": \\\"golden.calls\\\",\\n      \\\"received_at\\\": \\\"{{received_at:1}}\\\",\\n      \\\"source_ip\\\": \\\"203.0.113.7\\\",\\n      \\\"payload_bytes\\\": 19,\\n      \\\"payload\\\": {\\n        \\\"n\\\": 1,\\n        \\\"s\\\": \\\"caf\u00e9\\\"\\n      }\\n    }\\n  ],\\n  \\\"next_after_seq\\\": 1\\n}\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"events\":[{\"event_id\":\"{{event_id:1}}\",\"seq\":1,\"event_name\":\"golden.calls\",\"received_at\":\"{{received_at:1}}\",\"source_ip\":\"203.0.113.7\",\"payload_bytes\":19,\"payload\":{\"n\":1,\"s\":\"caf\u00e9\"}}],\"next_after_seq\":1}}}"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ]
+    ],
+    "body": "{\"event_name\":\"minted.corpus\",\"payload\":1}"
+  },
+  "response": {
+    "status": 422,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"error\":\"event_name may not use the minted. prefix\"}"
+  },
+  "stored": null
+}

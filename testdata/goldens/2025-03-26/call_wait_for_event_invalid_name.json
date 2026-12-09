@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "ok",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\": \"2.0\", \"id\": 31, \"method\": \"tools/call\", \"params\": {\"name\": \"wait_for_event\", \"arguments\": {\"event_name\": \"Golden Calls\"}}}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":31,\"result\":{\"content\":[{\"text\":\"Error executing tool wait_for_event: INVALID_ARGUMENT: event_name\",\"type\":\"text\"}],\"isError\":true}}"
+  }
+}

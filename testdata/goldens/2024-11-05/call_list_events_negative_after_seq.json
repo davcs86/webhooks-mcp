@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/mcp",
+    "auth": "ok",
+    "headers": {
+      "accept": "application/json, text/event-stream",
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\": \"2.0\", \"id\": 15, \"method\": \"tools/call\", \"params\": {\"name\": \"list_events\", \"arguments\": {\"event_name\": \"golden.calls\", \"after_seq\": -5}}}"
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"jsonrpc\":\"2.0\",\"id\":15,\"result\":{\"content\":[{\"text\":\"{\\n  \\\"events\\\": [\\n    {\\n      \\\"event_id\\\": \\\"{{event_id:1}}\\\",\\n      \\\"seq\\\": 1,\\n      \\\"event_name\\\": \\\"golden.calls\\\",\\n      \\\"received_at\\\": \\\"{{received_at:1}}\\\",\\n      \\\"source_ip\\\": \\\"203.0.113.7\\\",\\n      \\\"payload_bytes\\\": 19,\\n      \\\"payload\\\": {\\n        \\\"n\\\": 1,\\n        \\\"s\\\": \\\"caf\u00e9\\\"\\n      }\\n    },\\n    {\\n      \\\"event_id\\\": \\\"{{event_id:2}}\\\",\\n      \\\"seq\\\": 2,\\n      \\\"event_name\\\": \\\"golden.calls\\\",\\n      \\\"received_at\\\": \\\"{{received_at:2}}\\\",\\n      \\\"source_ip\\\": \\\"10.213.77.1\\\",\\n      \\\"payload_bytes\\\": 5010,\\n      \\\"payload_truncated\\\": true\\n    },\\n    {\\n      \\\"event_id\\\": \\\"{{event_id:3}}\\\",\\n      \\\"seq\\\": 3,\\n      \\\"event_name\\\": \\\"golden.calls\\\",\\n      \\\"received_at\\\": \\\"{{received_at:3}}\\\",\\n      \\\"source_ip\\\": \\\"10.213.77.1\\\",\\n      \\\"payload_bytes\\\": 17,\\n      \\\"payload\\\": [\\n        1,\\n        2.5,\\n        null,\\n        true\\n      ]\\n    }\\n  ],\\n  \\\"next_after_seq\\\": 3\\n}\",\"type\":\"text\"}],\"isError\":false,\"structuredContent\":{\"events\":[{\"event_id\":\"{{event_id:1}}\",\"seq\":1,\"event_name\":\"golden.calls\",\"received_at\":\"{{received_at:1}}\",\"source_ip\":\"203.0.113.7\",\"payload_bytes\":19,\"payload\":{\"n\":1,\"s\":\"caf\u00e9\"}},{\"event_id\":\"{{event_id:2}}\",\"seq\":2,\"event_name\":\"golden.calls\",\"received_at\":\"{{received_at:2}}\",\"source_ip\":\"10.213.77.1\",\"payload_bytes\":5010,\"payload_truncated\":true},{\"event_id\":\"{{event_id:3}}\",\"seq\":3,\"event_name\":\"golden.calls\",\"received_at\":\"{{received_at:3}}\",\"source_ip\":\"10.213.77.1\",\"payload_bytes\":17,\"payload\":[1,2.5,null,true]}],\"next_after_seq\":3}}}"
+  }
+}

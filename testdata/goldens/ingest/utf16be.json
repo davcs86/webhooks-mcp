@@ -1,0 +1,26 @@
+{
+  "request": {
+    "method": "POST",
+    "path": "/hooks/minted.corpus-{{suffix}}",
+    "headers": [
+      [
+        "content-type",
+        "application/json"
+      ]
+    ],
+    "body_base64": "AHsAIgBlAG4AYwAiADoAIgB1AHQAZgAxADYAYgBlACIALAAiAHMAIgA6ACIA6QAiAH0="
+  },
+  "response": {
+    "status": 201,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": "{\"event_id\":\"{{event_id:22}}\",\"duplicate\":false}"
+  },
+  "stored": {
+    "payload": "{\"enc\":\"utf16be\",\"s\":\"\u00e9\"}",
+    "payload_bytes": 26,
+    "source_ip": "10.213.77.1",
+    "idempotency_key": null
+  }
+}
