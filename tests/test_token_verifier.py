@@ -121,6 +121,20 @@ async def test_scopes(verifier, issuer, kw, scopes):
     assert (await verifier.verify_token(issuer.token(**kw))).scopes == scopes
 
 
+@pytest.mark.parametrize(
+    "kw,groups",
+    [
+        ({}, ["webhooks-mcp", "webhooks-mcp-reader"]),
+        ({"groups": []}, []),
+        ({"drop": ("groups",)}, []),
+        ({"groups": "webhooks-mcp-reader"}, []),
+        ({"groups": ["webhooks-mcp-reader", 1]}, []),
+    ],
+)
+async def test_groups(verifier, issuer, kw, groups):
+    assert (await verifier.verify_token(issuer.token(**kw))).claims == {"groups": groups}
+
+
 async def test_missing_or_non_string_sub_and_client_id_are_empty(verifier, issuer):
     for kw in ({"drop": ("sub",)}, {"sub": 7, "client_id": ["x"]}):
         a = await verifier.verify_token(issuer.token(**kw))

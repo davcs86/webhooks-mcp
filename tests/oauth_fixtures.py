@@ -72,7 +72,8 @@ class StubIssuer:
             "aud": RESOURCE,
             "sub": "u1",
             "exp": now + 3600,
-            "scp": ["webhooks-mcp"],
+            "scp": ["webhooks-mcp", "groups", "openid", "profile"],
+            "groups": ["webhooks-mcp", "webhooks-mcp-reader"],
             **claims,
         }
         for name in drop:

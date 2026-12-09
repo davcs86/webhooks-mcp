@@ -16,12 +16,13 @@ from starlette.routing import Route
 
 from webhooks_mcp.config import OAUTH_MODES, Settings
 from webhooks_mcp.constants import (
+    ADVERTISED_SCOPES,
     DEFAULT_PAGE_SIZE,
     INLINE_PAYLOAD_BYTES,
     LIST_MAX_LIMIT,
     LIST_NAMES_LIMIT,
     MAX_LABEL_CHARS,
-    REQUIRED_SCOPE,
+    READER_GROUP,
     WAIT_MAX_SECONDS,
 )
 from webhooks_mcp.jwks import IssuerUnavailable, JwksCache
@@ -33,8 +34,30 @@ _LABEL_RE = re.compile(rf"[a-z0-9][a-z0-9-]{{0,{MAX_LABEL_CHARS - 1}}}")
 _MAX_SEQ = 2**63 - 1  # SQLite INTEGER ceiling
 _BEARER = b"Bearer "
 _TOKEN_RE = re.compile(rb"\S+")
+_OUTCOMES = (
+    "served",
+    "scope_missing",
+    "no_reader_group",
+    "invalid",
+    "missing",
+    "issuer_unavailable",
+)
 
 log = logging.getLogger(__name__)
+
+
+class AuthOutcomes:
+    # Counts only: never a subject, token or group name.
+    def __init__(self) -> None:
+        self._counts = dict.fromkeys(_OUTCOMES, 0)
+
+    def count(self, outcome: str) -> None:
+        self._counts[outcome] += 1
+
+    def log(self) -> None:
+        counts = " ".join(f"{name}={n}" for name, n in self._counts.items())
+        self._counts = dict.fromkeys(_OUTCOMES, 0)
+        log.info("mcp auth outcomes: %s", counts)
 
 
 def _cursor(after_seq: int) -> int:
@@ -182,7 +205,10 @@ def _build_server(store: EventStore, settings: Settings) -> MCPServer:
 
 
 def build_mcp_app(
-    store: EventStore, settings: Settings, verifier: JwksTokenVerifier | None = None
+    store: EventStore,
+    settings: Settings,
+    verifier: JwksTokenVerifier | None = None,
+    outcomes: AuthOutcomes | None = None,
 ) -> Starlette:
     server = _build_server(store, settings)
     # Primes server.session_manager; the returned app is unused because auth must run first.
@@ -208,15 +234,20 @@ def build_mcp_app(
         issuer, resource = settings.oauth_issuer, settings.oauth_resource
         if verifier is None:
             verifier = JwksTokenVerifier(issuer, resource, JwksCache(issuer, httpx2.AsyncClient()))
+        if outcomes is None:
+            outcomes = AuthOutcomes()
         meta = f'resource_metadata="{build_resource_metadata_url(resource)}"'
         metadata_routes = create_protected_resource_routes(
             resource_url=resource,
             authorization_servers=[issuer],
-            scopes_supported=[REQUIRED_SCOPE],
+            scopes_supported=list(ADVERTISED_SCOPES),
         )
 
-        def refused(status: int, error: str, challenge: str | None, reason: str):
+        def refused(
+            status: int, error: str, challenge: str | None, reason: str, outcome: str | None = None
+        ):
             log.info("mcp auth refused: mode=%s reason=%s", mode, reason)
+            outcomes.count(outcome or reason)
             return status, error, challenge
 
         async def refusal(headers) -> tuple[int, str, str | None] | None:
@@ -242,9 +273,13 @@ def build_mcp_app(
             if access is None:
                 challenge = f'Bearer error="invalid_token", {meta}'
                 return refused(401, "unauthorized", challenge, "invalid")
-            if REQUIRED_SCOPE not in access.scopes:
-                challenge = f'Bearer error="insufficient_scope", scope="{REQUIRED_SCOPE}", {meta}'
-                return refused(403, "insufficient_scope", challenge, "scope")
+            if not all(s in access.scopes for s in ADVERTISED_SCOPES):
+                scopes = " ".join(ADVERTISED_SCOPES)
+                challenge = f'Bearer error="insufficient_scope", scope="{scopes}", {meta}'
+                return refused(403, "insufficient_scope", challenge, "scope", "scope_missing")
+            outcomes.count("served")
+            if READER_GROUP not in (access.claims or {}).get("groups", []):
+                outcomes.count("no_reader_group")
             return None
 
     else:

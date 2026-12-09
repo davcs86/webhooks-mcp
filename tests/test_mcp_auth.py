@@ -6,6 +6,7 @@ import pytest
 
 from mcp_fixtures import KEY, serve
 from oauth_fixtures import ISSUER, RESOURCE
+from webhooks_mcp import mcp_app
 from webhooks_mcp.config import Settings
 from webhooks_mcp.constants import JWKS_MAX_AGE_SECONDS, JWKS_REFETCH_MIN_SECONDS
 from webhooks_mcp.mcp_app import build_mcp_app
@@ -28,7 +29,11 @@ INIT = {
 }
 NO_TOKEN = f'Bearer resource_metadata="{META}"'
 BAD_TOKEN = f'Bearer error="invalid_token", resource_metadata="{META}"'
-NO_SCOPE = f'Bearer error="insufficient_scope", scope="webhooks-mcp", resource_metadata="{META}"'
+SCOPES = ["webhooks-mcp", "groups", "openid", "profile"]
+NO_SCOPE = (
+    f'Bearer error="insufficient_scope", scope="webhooks-mcp groups openid profile", '
+    f'resource_metadata="{META}"'
+)
 LOGGER = "webhooks_mcp.mcp_app"
 
 
@@ -52,7 +57,7 @@ async def test_metadata_body(oauth_http):
         {
             "resource": RESOURCE,
             "authorization_servers": [ISSUER],
-            "scopes_supported": ["webhooks-mcp"],
+            "scopes_supported": ["webhooks-mcp", "groups", "openid", "profile"],
             "bearer_methods_supported": ["header"],
         },
     )
@@ -117,6 +122,101 @@ async def test_token_without_scope_is_403(oauth_http, issuer):
             {"error": "insufficient_scope"},
             NO_SCOPE,
         )
+
+
+@pytest.mark.parametrize("oauth_http", MODES, indirect=True)
+async def test_metadata_lists_advertised_scopes(oauth_http):
+    r = await oauth_http.get(WELL_KNOWN)
+    assert b'"scopes_supported":["webhooks-mcp","groups","openid","profile"]' in r.content
+
+
+@pytest.mark.parametrize("oauth_http", MODES, indirect=True)
+@pytest.mark.parametrize("missing", ["groups", "openid", "profile"])
+async def test_token_lacking_openid_or_profile_or_groups_is_403(oauth_http, issuer, missing):
+    for kw in (
+        {"scp": [s for s in SCOPES if s != missing]},
+        {"drop": ("scp",), "scope": " ".join(s for s in SCOPES if s != missing)},
+    ):
+        r = await oauth_http.post("/mcp", json=INIT, headers=_bearer(issuer.token(**kw)))
+        assert (r.status_code, r.json(), r.headers["www-authenticate"]) == (
+            403,
+            {"error": "insufficient_scope"},
+            NO_SCOPE,
+        )
+
+
+@pytest.fixture
+def outcomes():
+    return mcp_app.AuthOutcomes()
+
+
+@pytest.fixture
+async def counted_http(request, store, verifier, outcomes, tmp_path):
+    mode = getattr(request, "param", "oauth")
+    key = KEY if mode == "static+oauth" else None
+    settings = Settings(key, {"default": "https://hooks.example"}, tmp_path, mode, ISSUER, RESOURCE)
+    async with serve(build_mcp_app(store, settings, verifier, outcomes)) as client:
+        yield client
+
+
+def _outcome_lines(caplog) -> list[str]:
+    return [m for m in _refusals(caplog) if m.startswith("mcp auth outcomes:")]
+
+
+def _line(served=0, scope_missing=0, no_reader_group=0, invalid=0, missing=0, unavailable=0):
+    return (
+        f"mcp auth outcomes: served={served} scope_missing={scope_missing} "
+        f"no_reader_group={no_reader_group} invalid={invalid} missing={missing} "
+        f"issuer_unavailable={unavailable}"
+    )
+
+
+async def test_no_reader_group_is_served_and_counted(counted_http, issuer, outcomes, caplog):
+    caplog.set_level(logging.INFO, logger="webhooks_mcp")
+    tokens = [
+        issuer.token(),
+        issuer.token(groups=["webhooks-mcp"]),
+        issuer.token(drop=("groups",)),
+        issuer.token(groups="webhooks-mcp-reader"),
+        issuer.token(groups=[["webhooks-mcp-reader"]]),
+    ]
+    for t in tokens:
+        r = await counted_http.post("/mcp", json=INIT, headers=_bearer(t))
+        assert r.status_code == 200 and r.json()["result"]["serverInfo"]["name"]
+    outcomes.log()
+    assert _outcome_lines(caplog) == [_line(served=5, no_reader_group=4)]
+
+
+async def test_outcome_line_holds_counts_only(counted_http, issuer, outcomes, clock, caplog):
+    caplog.set_level(logging.DEBUG)
+    sub, group = "sub-secret-7", "grp-secret-3"
+    served = issuer.token(sub=sub, groups=[group, "webhooks-mcp-reader"])
+    no_reader = issuer.token(sub=sub, groups=[group])
+    unscoped = issuer.token(sub=sub, scp=["webhooks-mcp", "groups"], groups=[group])
+    bad = issuer.token(sub=sub, aud="https://x.example", groups=[group])
+    for t, code in ((served, 200), (no_reader, 200), (unscoped, 403), (bad, 401)):
+        assert (await counted_http.post("/mcp", json=INIT, headers=_bearer(t))).status_code == code
+    assert (await counted_http.post("/mcp", json=INIT, headers=MCP_HEADERS)).status_code == 401
+    clock.advance(timedelta(seconds=JWKS_MAX_AGE_SECONDS + 1))
+    issuer.down = True
+    late = issuer.token(sub=sub, groups=[group])
+    assert (await counted_http.post("/mcp", json=INIT, headers=_bearer(late))).status_code == 503
+    outcomes.log()
+    outcomes.log()
+    assert _outcome_lines(caplog) == [
+        _line(served=2, scope_missing=1, no_reader_group=1, invalid=1, missing=1, unavailable=1),
+        _line(),
+    ]
+    secrets = (served, no_reader, unscoped, bad, late, sub, group, "webhooks-mcp-reader")
+    assert not any(s in caplog.text for s in secrets)
+
+
+@pytest.mark.parametrize("counted_http", ["static+oauth"], indirect=True)
+async def test_static_key_is_not_counted(counted_http, outcomes, caplog):
+    caplog.set_level(logging.INFO, logger="webhooks_mcp")
+    assert (await counted_http.post("/mcp", json=INIT, headers=_bearer(KEY))).status_code == 200
+    outcomes.log()
+    assert _outcome_lines(caplog) == [_line()]
 
 
 async def test_issuer_down_and_no_key_is_503(oauth_http, issuer):

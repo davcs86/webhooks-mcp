@@ -27,6 +27,13 @@ def _scopes(claims: dict[str, Any]) -> list[str]:
     return scope.split() if isinstance(scope, str) else []
 
 
+def _groups(claims: dict[str, Any]) -> list[str]:
+    groups = claims.get("groups")
+    if isinstance(groups, list) and all(isinstance(g, str) for g in groups):
+        return groups
+    return []
+
+
 def _str_claim(claims: dict[str, Any], name: str) -> str:
     value = claims.get(name)
     return value if isinstance(value, str) else ""
@@ -94,6 +101,7 @@ class JwksTokenVerifier:
             expires_at=int(exp),
             resource=self._resource,
             subject=_str_claim(claims, "sub"),
+            claims={"groups": _groups(claims)},
         )
 
     async def aclose(self) -> None:

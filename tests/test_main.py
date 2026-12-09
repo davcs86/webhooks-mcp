@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import signal
 import socket
@@ -11,6 +12,7 @@ import time
 import httpx
 import pytest
 
+from webhooks_mcp.config import Settings
 from webhooks_mcp.constants import INGEST_MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_REQUESTS
 from webhooks_mcp.main import StoreOpenError, cli, run
 from webhooks_mcp.store import EventStore
@@ -303,3 +305,64 @@ def test_cli_exits_2_when_the_startup_sweep_fails(tmp_path, monkeypatch, capsys)
     err = capsys.readouterr().err.strip().splitlines()
     assert exit_.value.code == 2
     assert err == ["error: startup sweep failed: database or disk is full"]
+
+
+def _oauth_settings(tmp_path) -> Settings:
+    issuer, resource = "https://auth.example", "https://wm.example/mcp"
+    return Settings(None, {"default": "https://h.example"}, tmp_path, "oauth", issuer, resource)
+
+
+async def _start(settings, ports) -> asyncio.Task:
+    ready = asyncio.Event()
+    task = asyncio.create_task(
+        run(settings, mcp_port=ports[0], ingest_port=ports[1], host="127.0.0.1", ready=ready)
+    )
+    await asyncio.wait_for(ready.wait(), 10)
+    return task
+
+
+async def _stop(task: asyncio.Task) -> None:
+    task.cancel()
+    await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 8)
+
+
+def _outcome_lines(caplog) -> list[str]:
+    return [m for r in caplog.records if (m := r.getMessage()).startswith("mcp auth outcomes:")]
+
+
+async def test_outcome_line_at_shutdown(tmp_path, ports, caplog):
+    caplog.set_level(logging.INFO, logger="webhooks_mcp")
+    task = await _start(_oauth_settings(tmp_path), ports)
+    url = f"http://127.0.0.1:{ports[0]}/mcp"
+    async with httpx.AsyncClient() as c:
+        assert (await c.post(url, json={}, headers=MCP_HEADERS)).status_code == 401
+        basic = {**MCP_HEADERS, "Authorization": "Basic x"}
+        assert (await c.post(url, json={}, headers=basic)).status_code == 401
+    assert _outcome_lines(caplog) == []
+    await _stop(task)
+    assert _outcome_lines(caplog) == [
+        "mcp auth outcomes: served=0 scope_missing=0 no_reader_group=0 invalid=1 missing=1 "
+        "issuer_unavailable=0"
+    ]
+
+
+async def test_outcome_line_is_logged_periodically(tmp_path, ports, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="webhooks_mcp")
+    monkeypatch.setattr("webhooks_mcp.main.OUTCOME_LOG_SECONDS", 0.05)
+    task = await _start(_oauth_settings(tmp_path), ports)
+    await asyncio.sleep(0.4)
+    periodic = len(_outcome_lines(caplog))
+    await _stop(task)
+    assert periodic >= 3 and len(_outcome_lines(caplog)) > periodic
+
+
+async def test_static_mode_logs_no_outcome_line(settings, ports, monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG)
+    monkeypatch.setattr("webhooks_mcp.main.OUTCOME_LOG_SECONDS", 0.05)
+    task = await _start(settings, ports)
+    async with httpx.AsyncClient() as c:
+        r = await c.post(f"http://127.0.0.1:{ports[0]}/mcp", json={}, headers=MCP_HEADERS)
+        assert r.status_code == 401
+    await asyncio.sleep(0.2)
+    await _stop(task)
+    assert _outcome_lines(caplog) == []
