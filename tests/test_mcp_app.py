@@ -293,7 +293,13 @@ async def test_store_marks_rows_it_did_not_inline(store):
 
 
 async def test_payload_truncated_follows_the_threshold_the_store_used(store, monkeypatch):
-    monkeypatch.setattr("webhooks_mcp.mcp_app.INLINE_PAYLOAD_BYTES", 9)
+    monkeypatch.setattr("webhooks_mcp.mcp_app.INLINE_PAYLOAD_BYTES", 100)
+    store_list = store.list
+
+    async def list_at_nine(*args, **kwargs):
+        return await store_list(*args, **{**kwargs, "inline_max_bytes": 9})
+
+    monkeypatch.setattr(store, "list", list_at_nine)
     await store.insert("a.b", '"1234567"', None, None)  # 9 bytes: inlined
     await store.insert("a.b", '"12345678"', None, None)  # 10 bytes: flagged
     for r in (await list_events(store, "a.b"), await wait_for_event(store, "a.b", timeout_s=0)):

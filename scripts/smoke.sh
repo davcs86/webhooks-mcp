@@ -104,8 +104,9 @@ stored_pattern='"ok": ?true'
 listed="$(list_events smoke.test)"
 echo "$listed" | grep -Eq "$stored_pattern" || fail "list_events lacks the stored payload"
 
-minted="$(mcp_call '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mint_webhook_url","arguments":{"label":"smoke"}}}' \
-  | grep -Eo 'minted\.smoke-[a-z2-7]+' | head -n 1 || true)"
+mint_reply="$(mcp_call '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mint_webhook_url","arguments":{"label":"smoke"}}}')" \
+  || fail "mint_webhook_url call failed"
+minted="$(echo "$mint_reply" | grep -Eo 'minted\.smoke-[a-z2-7]+' | head -n 1 || true)"
 [ -n "$minted" ] || fail "mint_webhook_url returned no minted event name"
 code="$(status -X POST "$INGEST/hooks/$minted" -H 'Content-Type: application/json' -d '{"minted":true}')"
 [ "$code" = "201" ] || fail "POST ingest /hooks/{name}: expected 201, got $code"

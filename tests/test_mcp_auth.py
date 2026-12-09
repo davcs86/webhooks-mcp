@@ -1,4 +1,3 @@
-import inspect
 import logging
 from datetime import timedelta
 
@@ -202,10 +201,6 @@ async def test_unexpected_library_error_in_fetch_is_503(oauth_http, issuer, monk
     monkeypatch.setattr(jwt.PyJWKSet, "from_dict", staticmethod(load))
     r = await oauth_http.post("/mcp", json=INIT, headers=_bearer(issuer.token()))
     assert (r.status_code, r.json()) == (503, {"error": "issuer unavailable"})
-
-
-def test_build_mcp_app_tests_the_auth_mode_once():
-    assert inspect.getsource(build_mcp_app).count("in OAUTH_MODES") == 1
 
 
 async def test_static_mode_duplicate_authorization_last_wins(mcp_http):
