@@ -89,11 +89,14 @@ type golden struct {
 		Body            string            `json:"body"`
 		HeldConnections int               `json:"held_connections"`
 	} `json:"request"`
-	Response struct {
-		Status  int               `json:"status"`
-		Headers map[string]string `json:"headers"`
-		Body    string            `json:"body"`
-	} `json:"response"`
+	Response goldenResponse `json:"response"`
+}
+
+// goldenResponse is a golden's recorded answer: the status, the headers record.py keeps and the body.
+type goldenResponse struct {
+	Status  int               `json:"status"`
+	Headers map[string]string `json:"headers"`
+	Body    string            `json:"body"`
 }
 
 func readGolden(t *testing.T, path string) golden {
