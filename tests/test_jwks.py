@@ -195,6 +195,24 @@ def _raise_on_load(monkeypatch, exc: Exception) -> None:
             lambda i: i.override.update({"/jwks": httpx2.Response(200, json={"keys": []})}),
             "PyJWKSetError",
         ),
+        (
+            lambda i: i.override.update(
+                {DISCOVERY: httpx2.Response(200, content=b" " * (JWKS_MAX_RESPONSE_BYTES + 1))}
+            ),
+            "too_large",
+        ),
+        (
+            lambda i: i.override.update(
+                {DISCOVERY: httpx2.Response(200, json=["not", "an", "obj"])}
+            ),
+            "bad_discovery",
+        ),
+        (lambda i: i.discovery.pop("jwks_uri"), "bad_jwks_uri"),
+        (lambda i: i.discovery.update(jwks_uri=[ISSUER + "/jwks"]), "bad_jwks_uri"),
+        (
+            lambda i: i.override.update({"/jwks": httpx2.Response(200, json=["not", "an", "obj"])}),
+            "bad_jwks",
+        ),
     ],
 )
 async def test_failed_fetch_logs_one_enumerated_cause(
@@ -207,6 +225,8 @@ async def test_failed_fetch_logs_one_enumerated_cause(
     with pytest.raises(IssuerUnavailable):  # within the refetch floor: no attempt, no line
         await jwks_cache.key("k1")
     assert _jwks_lines(caplog) == [f"jwks fetch failed: cause={cause}"]
+    assert not any("auth.example" in line or "://" in line for line in _jwks_lines(caplog))
+    assert all(r.exc_info is None for r in caplog.records if r.name == JWKS_LOGGER)
 
 
 async def test_fetch_timeout_logs_its_class(jwks_cache, issuer, caplog, monkeypatch):
