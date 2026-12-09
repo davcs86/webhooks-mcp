@@ -1,7 +1,9 @@
 import asyncio
+import logging
 from datetime import timedelta
 
 import httpx2
+import jwt
 import pytest
 
 from oauth_fixtures import DISCOVERY, ISSUER
@@ -161,3 +163,76 @@ async def test_backward_clock_step_never_extends_the_set(jwks_cache, issuer, clo
     with pytest.raises(IssuerUnavailable):
         await jwks_cache.key("k1")
     assert issuer.requests == [DISCOVERY, "/jwks", DISCOVERY]
+
+
+JWKS_LOGGER = "webhooks_mcp.jwks"
+
+
+def _jwks_lines(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == JWKS_LOGGER]
+
+
+def _raise_on_load(monkeypatch, exc: Exception) -> None:
+    def load(_doc):
+        raise exc
+
+    monkeypatch.setattr(jwt.PyJWKSet, "from_dict", staticmethod(load))
+
+
+@pytest.mark.parametrize(
+    ("break_issuer", "cause"),
+    [
+        (lambda i: setattr(i, "down", True), "ConnectError"),
+        (lambda i: i.override.update({DISCOVERY: httpx2.Response(500)}), "http_status"),
+        (lambda i: i.discovery.update(issuer=ISSUER + "/"), "issuer_mismatch"),
+        (lambda i: i.discovery.update(jwks_uri="https://other.example/jwks"), "jwks_uri_origin"),
+        (
+            lambda i: i.override.update({DISCOVERY: httpx2.Response(200, content=b"{x")}),
+            "JSONDecodeError",
+        ),
+        (lambda i: i.jwks["keys"][0].pop("kid"), "no_keys"),
+        (
+            lambda i: i.override.update({"/jwks": httpx2.Response(200, json={"keys": []})}),
+            "PyJWKSetError",
+        ),
+    ],
+)
+async def test_failed_fetch_logs_one_enumerated_cause(
+    jwks_cache, issuer, caplog, break_issuer, cause
+):
+    caplog.set_level(logging.WARNING, logger=JWKS_LOGGER)
+    break_issuer(issuer)
+    with pytest.raises(IssuerUnavailable):
+        await jwks_cache.key("k1")
+    with pytest.raises(IssuerUnavailable):  # within the refetch floor: no attempt, no line
+        await jwks_cache.key("k1")
+    assert _jwks_lines(caplog) == [f"jwks fetch failed: cause={cause}"]
+
+
+async def test_fetch_timeout_logs_its_class(jwks_cache, issuer, caplog, monkeypatch):
+    caplog.set_level(logging.WARNING, logger=JWKS_LOGGER)
+    monkeypatch.setattr("webhooks_mcp.jwks.JWKS_FETCH_TIMEOUT_SECONDS", 0.05)
+    issuer.delay = 1
+    with pytest.raises(IssuerUnavailable):
+        await jwks_cache.key("k1")
+    assert _jwks_lines(caplog) == ["jwks fetch failed: cause=TimeoutError"]
+
+
+async def test_fetch_failure_log_names_no_url(jwks_cache, caplog, monkeypatch):
+    caplog.set_level(logging.DEBUG)
+    _raise_on_load(monkeypatch, RuntimeError(f"cannot load {ISSUER}/jwks"))
+    with pytest.raises(IssuerUnavailable):
+        await jwks_cache.key("k1")
+    assert _jwks_lines(caplog) == ["jwks fetch failed: cause=RuntimeError"]
+    assert not any("auth.example" in line for line in _jwks_lines(caplog))
+
+
+async def test_cancelled_fetch_is_not_a_failed_fetch(jwks_cache, issuer, caplog):
+    caplog.set_level(logging.DEBUG)
+    issuer.gate = asyncio.Event()
+    task = asyncio.create_task(jwks_cache.key("k1"))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert _jwks_lines(caplog) == []

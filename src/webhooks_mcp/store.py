@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from webhooks_mcp.clock import utcnow
 from webhooks_mcp.constants import (
     EVENT_TTL,
     LIST_NAMES_LIMIT,
@@ -57,10 +58,6 @@ CREATE TABLE IF NOT EXISTS minted_urls (
 """
 
 
-def utcnow() -> datetime:
-    return datetime.now(UTC)
-
-
 def is_valid_event_name(name: str) -> bool:
     return len(name) <= MAX_EVENT_NAME_CHARS and _NAME_RE.fullmatch(name) is not None
 
@@ -79,6 +76,7 @@ class Event:
     payload_bytes: int
     received_at: str
     source_ip: str | None
+    truncated: bool = False  # True only when an inline read left the payload unread
 
 
 @dataclass(frozen=True)
@@ -90,8 +88,10 @@ class Minted:
 
 def _event(row: tuple) -> Event:
     seq, event_id, name, payload, size, received_at, source_ip = row
-    parsed = None if payload is None else json.loads(payload)
-    return Event(seq, event_id, name, parsed, size, received_at, source_ip)
+    # payload is NOT NULL, so SQL NULL comes only from the inline CASE.
+    if payload is None:
+        return Event(seq, event_id, name, None, size, received_at, source_ip, truncated=True)
+    return Event(seq, event_id, name, json.loads(payload), size, received_at, source_ip)
 
 
 def _sum_bytes(db: sqlite3.Connection) -> int:

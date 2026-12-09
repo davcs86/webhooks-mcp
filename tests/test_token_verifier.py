@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import jwt
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -122,3 +125,11 @@ async def test_missing_or_non_string_sub_and_client_id_are_empty(verifier, issue
     for kw in ({"drop": ("sub",)}, {"sub": 7, "client_id": ["x"]}):
         a = await verifier.verify_token(issuer.token(**kw))
         assert (a.subject, a.client_id) == ("", "")
+
+
+def test_auth_modules_do_not_import_the_store():
+    code = (
+        "import sys, webhooks_mcp.jwks, webhooks_mcp.token_verifier; "
+        "sys.exit('webhooks_mcp.store' in sys.modules)"
+    )
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0

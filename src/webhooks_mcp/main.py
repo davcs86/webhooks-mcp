@@ -117,7 +117,10 @@ async def run(
     tasks: list[asyncio.Task] = []
     sweeper: asyncio.Task | None = None
     try:
-        await store.sweep()
+        try:
+            await store.sweep()
+        except sqlite3.Error as exc:
+            raise StoreOpenError(f"DATA_DIR {settings.data_dir} is not usable: {exc}") from None
         servers = [
             _server(build_mcp_app(store, settings), host, mcp_port, MAX_CONCURRENT_REQUESTS),
             _server(build_ingest_app(store), host, ingest_port, INGEST_MAX_CONCURRENT_REQUESTS),
