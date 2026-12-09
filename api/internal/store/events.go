@@ -84,11 +84,27 @@ type Events struct {
 
 // Open returns the store over db, whose migrations have run, with the byte total read from the table.
 func Open(ctx context.Context, db *kitstore.DB, opts Options) (*Events, error) {
+	if err := requireWAL(ctx, db.Writer()); err != nil {
+		return nil, err
+	}
 	total, err := sumBytes(ctx, db.Writer())
 	if err != nil {
 		return nil, err
 	}
 	return &Events{db: db, opts: opts, totalBytes: total}, nil
+}
+
+// requireWAL refuses a database not in WAL mode, as the legacy store did: waits and lists read while ingest writes. The
+// kit asks for WAL, and SQLite keeps the old mode silently where WAL cannot be had (a filesystem without shared memory).
+func requireWAL(ctx context.Context, q querier) error {
+	var mode string
+	if err := q.QueryRowContext(ctx, "PRAGMA journal_mode").Scan(&mode); err != nil {
+		return fmt.Errorf("store: read journal_mode: %w", err)
+	}
+	if mode != "wal" {
+		return fmt.Errorf("store: journal_mode is %q; the store needs wal", mode)
+	}
+	return nil
 }
 
 type querier interface {
