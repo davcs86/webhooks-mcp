@@ -64,6 +64,9 @@ func (s *Service) Open(ctx context.Context, opts Options) error {
 // Configure sets the ingest base URLs, label to base without a trailing "/", that mint_webhook_url answers with.
 func (s *Service) Configure(bases map[string]string) { s.bases = bases }
 
+// Sweep deletes expired events and minted names and trims every name to its cap.
+func (s *Service) Sweep(ctx context.Context) error { return s.events.Sweep(ctx) }
+
 // Close wakes every wait in flight and every later one at once; the sweeper calls it at shutdown.
 func (s *Service) Close() { s.wait.Close() }
 
