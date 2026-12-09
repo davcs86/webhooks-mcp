@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/davcs86/homelab-tenant-kit/go/identity"
 	"github.com/davcs86/homelab-tenant-kit/go/mcp"
@@ -373,5 +374,24 @@ func TestMCPConnectionCapGolden(t *testing.T) {
 		if got := header.Get(k); got != v {
 			t.Errorf("header %s: %q, want %q", k, got, v)
 		}
+	}
+}
+
+// TestWaitNaNStringTimeoutErrorsPromptly: timeout_s "nan" (a string) is a tool error within 3 s, not a wait
+// (tests/test_mcp_app.py#test_wait_non_finite_timeout_over_http_errors_promptly; the NaN and Infinity tokens are
+// parseErrorCases, replayed from the goldens).
+func TestWaitNaNStringTimeoutErrorsPromptly(t *testing.T) {
+	env := newToolEnv(t)
+	start := time.Now()
+	status, result := mcpCall(t, env.srv, env.token, "tools/call",
+		map[string]any{"name": "wait_for_event", "arguments": map[string]any{"event_name": "a.b", "timeout_s": "nan"}})
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Fatalf("answered after %s, want within 3 s", elapsed)
+	}
+	var r struct {
+		IsError bool `json:"isError"`
+	}
+	if err := json.Unmarshal(result, &r); err != nil || status != http.StatusOK || !r.IsError {
+		t.Fatalf("status %d, result %s (%v): want a tool error", status, result, err)
 	}
 }
