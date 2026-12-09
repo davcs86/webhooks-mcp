@@ -157,10 +157,13 @@ func TestEveryHTTPGoldenReproduced(t *testing.T) {
 }
 
 // newGoldenMCP serves the MCP listener over a fresh store whose golden subject holds reader; it returns its address.
-func newGoldenMCP(t *testing.T) string {
+func newGoldenMCP(t *testing.T) string { return newGoldenMCPLogging(t, io.Discard) }
+
+// newGoldenMCPLogging is newGoldenMCP with the listener's log written to w as JSON lines.
+func newGoldenMCPLogging(t *testing.T, w io.Writer) string {
 	t.Helper()
 	db, roles := openDB(t)
-	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	log := slog.New(slog.NewJSONHandler(w, nil))
 	res := identity.Result{Issuer: goldenIssuer, Subject: goldenSubject, Username: goldenSubject, Groups: []string{"webhooks-mcp-reader"}}
 	if _, err := useradmin.New(db, roles, log).Admit(context.Background(), res, "webhooks-mcp-", identity.ProvisionAccounts, true); err != nil {
 		t.Fatal(err)
@@ -295,12 +298,22 @@ func startGoldenIssuer(t *testing.T, down bool) *goldenIssuerServer {
 // token signs the kind's claims as issuer.py does: RS256, typ at+jwt, kid golden-1 (golden-unknown for unknown_kid).
 func (i *goldenIssuerServer) token(t *testing.T, kind string) string {
 	t.Helper()
+	kid := goldenKID
+	if kind == "unknown_kid" {
+		kid = "golden-unknown"
+	}
+	return i.tokenWith(t, kid, goldenTokenChanges[kind])
+}
+
+// tokenWith signs the ok token's claims changed by changes (nil drops a claim; exp is relative to now) under kid.
+func (i *goldenIssuerServer) tokenWith(t *testing.T, kid string, changes map[string]any) string {
+	t.Helper()
 	now := time.Now().Unix()
 	claims := map[string]any{
 		"iss": goldenIssuer, "aud": goldenResource, "sub": goldenSubject, "exp": now + 3600,
 		"scp": goldenScopes, "groups": goldenGroups,
 	}
-	for name, value := range goldenTokenChanges[kind] {
+	for name, value := range changes {
 		switch {
 		case value == nil:
 			delete(claims, name)
@@ -309,10 +322,6 @@ func (i *goldenIssuerServer) token(t *testing.T, kind string) string {
 		default:
 			claims[name] = value
 		}
-	}
-	kid := goldenKID
-	if kind == "unknown_kid" {
-		kid = "golden-unknown"
 	}
 	segment := func(v any) string {
 		raw, err := json.Marshal(v)
@@ -377,5 +386,73 @@ func TestEveryGoldenIsReplayed(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(goldensDir, "http", name+".json")); err != nil {
 			t.Errorf("%s names http/%s.json, which is gone", test, name)
 		}
+	}
+}
+
+// TestTokenShapesAndRefusalLogs: token shapes no golden recorded, each with its answer and the one refusal line the
+// listener logs, which names the reason and never the subject or the token (tests/test_mcp_auth.py and
+// tests/test_token_verifier.py; the 401s for no sub, a string scp and a malformed groups claim are Golden exceptions
+// accepted by the owner on 2026-12-09).
+func TestTokenShapesAndRefusalLogs(t *testing.T) {
+	const secretSub = "sub-secret-7"
+	cases := []struct {
+		name    string
+		changes map[string]any // nil: no Authorization header
+		down    bool
+		status  int
+		body    string
+		reason  string
+	}{
+		{name: "no token", status: 401, body: `{"error":"unauthorized"}`, reason: "missing"},
+		{name: "wrong audience", changes: map[string]any{"sub": secretSub, "aud": "https://x.example"}, status: 401,
+			body: `{"error":"unauthorized"}`, reason: "invalid"},
+		{name: "another scope only", changes: map[string]any{"sub": secretSub, "scp": []string{"other"}}, status: 403,
+			body: `{"error":"insufficient_scope"}`, reason: "scope"},
+		{name: "no scp", changes: map[string]any{"sub": secretSub, "scp": nil}, status: 403,
+			body: `{"error":"insufficient_scope"}`, reason: "scope"},
+		{name: "no sub", changes: map[string]any{"sub": nil}, status: 401, body: `{"error":"unauthorized"}`, reason: "invalid"},
+		{name: "scp a string", changes: map[string]any{"sub": secretSub, "scp": "webhooks-mcp"}, status: 401,
+			body: `{"error":"unauthorized"}`, reason: "invalid"},
+		{name: "groups a string", changes: map[string]any{"sub": secretSub, "groups": "webhooks-mcp-reader"}, status: 401,
+			body: `{"error":"unauthorized"}`, reason: "invalid"},
+		{name: "issuer down", changes: map[string]any{"sub": secretSub}, down: true, status: 503,
+			body: `{"error":"issuer unavailable"}`, reason: "issuer_unavailable"},
+	}
+	init := golden{}
+	init.Request.Method, init.Request.Path = http.MethodPost, "/mcp"
+	init.Request.Headers = map[string]string{"accept": "application/json, text/event-stream", "content-type": "application/json"}
+	init.Request.Body = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"golden","version":"1"}}}`
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			iss := startGoldenIssuer(t, c.down)
+			var log syncWriter
+			addr := newGoldenMCPLogging(t, &log)
+			var auth []string
+			token := ""
+			if c.changes != nil {
+				token = iss.tokenWith(t, goldenKID, c.changes)
+				auth = []string{"Bearer " + token}
+			}
+			status, _, body := rawExchange(t, addr, init, auth)
+			if status != c.status || body != c.body {
+				t.Fatalf("status %d body %s, want %d %s", status, body, c.status, c.body)
+			}
+			var refusals []string
+			for _, line := range strings.Split(strings.TrimSpace(log.String()), "\n") {
+				var l struct{ Msg, Reason string }
+				if line == "" || json.Unmarshal([]byte(line), &l) != nil {
+					continue
+				}
+				if l.Msg == "mcp: request refused" {
+					refusals = append(refusals, l.Reason)
+				}
+			}
+			if len(refusals) != 1 || refusals[0] != c.reason {
+				t.Errorf("refusal lines %v, want one with reason %s", refusals, c.reason)
+			}
+			if strings.Contains(log.String(), secretSub) || (token != "" && strings.Contains(log.String(), token)) {
+				t.Errorf("the log holds the subject or the token:\n%s", log.String())
+			}
+		})
 	}
 }

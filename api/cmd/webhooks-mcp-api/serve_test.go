@@ -405,3 +405,33 @@ func TestServeRefusesADataDirItCannotUse(t *testing.T) {
 		}
 	}
 }
+
+// TestServeRefusesBadOAuthSettingsNamingTheVariable: each issuer and resource tests/test_config.py refused is
+// refused here, the error naming the variable and never echoing the value
+// (tests/test_config.py#test_auth_refusals_name_the_variable).
+func TestServeRefusesBadOAuthSettingsNamingTheVariable(t *testing.T) {
+	cases := map[string][]string{
+		"MCP_OAUTH_ISSUER": {"", "http://auth.example", "https://auth.example/", "https://auth.example?x=1",
+			"https://auth.example#f", "https://auth.example?", "https://auth.example#", "auth.example", "https://",
+			"https://exa mple", " https://auth.example", "https://auth.example\n", "https://auth.example/ ",
+			"https://auth.ex\tample"},
+		"MCP_OAUTH_RESOURCE": {"", "http://wm.example/mcp", "https://wm.example", "https://wm.example/",
+			"https://wm.example/mcp/", "https://wm.example/MCP", "https://wm.example/x/mcp", "https://wm.example/mcp?x",
+			"https://wm.example/mcp?", "https://wm.example/mcp#", "https://wm ex/mcp", "https://wm.example/mcp\n",
+			"https://wm.example/m\tcp"},
+	}
+	for name, values := range cases {
+		for _, v := range values {
+			extra := map[string]string{name: v}
+			if name == "MCP_OAUTH_ISSUER" {
+				extra["OIDC_ISSUER"] = v // serve refuses two issuers first otherwise
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err := run(ctx, []string{"serve"}, serveEnv(t.TempDir(), extra), nil, io.Discard, io.Discard)
+			cancel()
+			if err == nil || !strings.Contains(err.Error(), name) || (len(v) > 8 && strings.Contains(err.Error(), v)) {
+				t.Errorf("%s=%q: err %v, want a refusal naming %s", name, v, err, name)
+			}
+		}
+	}
+}
