@@ -4,12 +4,13 @@ A lite webhook server with an MCP interface. A publisher POSTs JSON to a webhook
 stores it; an AI agent then lists, fetches or waits for those events over MCP. Typical use: a
 service in a private network hands an event to an agent that cannot be reached directly.
 
-One process, two listeners:
+One process on the [tenant kit](https://github.com/davcs86/homelab-tenant-kit), three listeners:
 
 | Listener | Port | Serves |
 |---|---|---|
-| MCP | 9100 | `POST /mcp` (Streamable HTTP, bearer key or OAuth access token per `AUTH_MODE`), `GET /healthz`; in the OAuth modes `GET /.well-known/oauth-protected-resource/mcp` |
+| MCP | 9100 | `POST /mcp` (Streamable HTTP, OAuth access token), `GET /healthz`, `GET /.well-known/oauth-protected-resource/mcp` |
 | Ingest | 9101 | `POST /hooks`, `POST /hooks/{name}`, `GET /healthz` |
+| Internal API | 8080 | the kit's Connect API, never routed; reachable only on the tenant's own network, behind `INTERNAL_API_TOKEN` |
 
 ## Ingestion (port 9101)
 
@@ -41,26 +42,19 @@ curl -X POST http://127.0.0.1:9101/hooks/minted.demo-k7q2xw4mzr3p -d '{"any":"js
 
 ## MCP tools (port 9100)
 
-Every request needs `Authorization: Bearer <credential>`; which credentials are accepted depends on `AUTH_MODE`:
+Every request needs `Authorization: Bearer <token>`, exactly so cased: an RS256 JWT (`typ` `at+jwt`) from
+`MCP_OAUTH_ISSUER`, with `aud` `MCP_OAUTH_RESOURCE` and the scopes `webhooks-mcp` and `groups`. Without one, or with a
+refused one: 401 `{"error":"unauthorized"}`, whose `WWW-Authenticate` names the metadata URL
+(`GET /.well-known/oauth-protected-resource/mcp`, RFC 9728); its `scopes_supported` lists `webhooks-mcp`, `groups`,
+`openid` and `profile`. A valid token lacking `webhooks-mcp` or `groups`: 403 `{"error":"insufficient_scope"}`, its
+challenge naming `scope="webhooks-mcp groups openid profile"`. A token whose `groups` claim holds no
+`webhooks-mcp-<role>` group (today `webhooks-mcp-reader`), or that names no account here, gets 403
+`{"error":"no usable account …"}`: the person signs in once through the web app, or an operator runs
+`webhooks-mcp-api admin create-external`. A token that needs a key while the issuer's keys cannot be fetched: 503
+`{"error":"issuer unavailable"}`. More than 200 requests in flight: a plain-text 503.
 
-| `AUTH_MODE` | Accepted on `POST /mcp` | Protected resource metadata |
-|---|---|---|
-| `static` (default) | `Bearer <MCP_AUTH_KEY>` only | 404 |
-| `static+oauth` | the static key, or an access token as below | served |
-| `oauth` | an access token only | served |
-
-An access token is an RS256 JWT (`typ` `at+jwt`) from `OAUTH_ISSUER`, with `aud` `OAUTH_RESOURCE` and the scopes
-`webhooks-mcp`, `groups`, `openid` and `profile`. Without credentials, or with a refused one: 401
-`{"error": "unauthorized"}`; in the OAuth modes `WWW-Authenticate` names the metadata URL
-(`GET /.well-known/oauth-protected-resource/mcp`, RFC 9728), whose `scopes_supported` lists those four. A valid token
-lacking any of the four: 403 `{"error": "insufficient_scope"}`, its challenge naming
-`scope="webhooks-mcp groups openid profile"`. A token that needs a key while the issuer's keys cannot be
-fetched and none fetched within the last hour are cached: 503 `{"error": "issuer unavailable"}`.
-
-In the OAuth modes the process logs one line of counts every hour and once at shutdown, counted since the previous
-line: `mcp auth outcomes: served=<n> scope_missing=<n> no_reader_group=<n> invalid=<n> missing=<n>
-issuer_unavailable=<n>`. `no_reader_group` counts served tokens whose `groups` claim lacks `webhooks-mcp-reader`; they
-are still served. The line holds no subject, token or group name. A static key is not counted.
+Arguments are checked against each tool's input schema first: an unknown argument, a wrongly typed one or an integer
+outside int64 is a tool error, and the tool never runs.
 
 | Tool | Purpose |
 |---|---|
@@ -78,14 +72,14 @@ fetched with `get_event`. Pass `next_after_seq` back as `after_seq` to page. Rea
 
 | Env var | Meaning |
 |---|---|
-| `AUTH_MODE` | `static` (default) \| `static+oauth` \| `oauth`; any other value is refused at start |
-| `MCP_AUTH_KEY` | Bearer key, at least 32 characters. Required in `static` and `static+oauth`, refused in `oauth` |
-| `OAUTH_ISSUER` | Required in the OAuth modes, refused otherwise: the token issuer, compared to `iss` as an exact string; `https:`, no trailing slash, query or fragment |
-| `OAUTH_RESOURCE` | Required in the OAuth modes, refused otherwise: this server's resource URL, the expected `aud` and the protected resource metadata's `resource`; `https:`, path exactly `/mcp`, no query or fragment |
+| `INTERNAL_API_TOKEN` | The kit's internal-caller token, at least 32 characters; required by `serve` |
+| `OIDC_ISSUER`, `MCP_OAUTH_ISSUER` | The platform's issuer, the same value in both |
+| `MCP_OAUTH_RESOURCE` | This server's resource URL, `<origin>/mcp`: the expected `aud` and the metadata's `resource` |
 | `INGEST_BASE_URLS` | JSON object of label to base URL used to build minted URLs; must contain `default`, e.g. `{"default":"http://127.0.0.1:9101"}` |
-| `DATA_DIR` | Directory for the SQLite database (`events.db`). Default `/data`; must exist and be writable |
+| `DATA_DIR` | Directory for the SQLite database (`webhooks-mcp.db`). Default `/data`; must exist and be writable |
+| `IMPORT_FROM`, `IMPORT_FILE` | The legacy database to import once at start (`/legacy`, `events.db`); unset imports nothing |
 
-The process exits with status 2, naming the variable, on any refused configuration.
+The process exits non-zero, naming the variable, on any refused configuration.
 
 ## Retention
 
@@ -95,39 +89,30 @@ budget, deleting the globally oldest events until it fits. The budget charges ea
 `payload_bytes` plus a fixed 1 KiB per-row overhead, so many tiny events cannot outgrow it on disk. The event just
 stored is never evicted by its own insert. Cursors stay valid: `seq` values are never reused, so an
 evicted event simply no longer appears after `after_seq`. A sweep runs at start and hourly to expire
-old events and minted names and to return freed space to the filesystem (for a database file first
-created by this version; an older file keeps its free pages for reuse). These values live in
-`src/webhooks_mcp/constants.py`.
+old events and minted names and to return freed space to the filesystem. These values live in
+`api/internal/wm/constants.go`.
 
 ## Run it
 
-Locally (needs [uv](https://docs.astral.sh/uv/)):
+Tests, as CI runs them (Go, and the kit's codegen image or `TENANTKIT_CODEGEN=local` for `go tool tenantkit gen`):
 
 ```bash
-mkdir -p /tmp/wm-data
-DATA_DIR=/tmp/wm-data MCP_AUTH_KEY="$(openssl rand -hex 24)" \
-  INGEST_BASE_URLS='{"default":"http://127.0.0.1:9101"}' uv run webhooks-mcp
+go vet ./... && go test -race ./... && go tool tenantkit check && scripts/platform-manifest-test.sh
 ```
 
-With Docker, hardened the way the edge runs it:
+The image, hardened the way the edge runs it, is checked by the kit's smoke test:
 
 ```bash
-docker run -d --name wm --read-only --cap-drop ALL --security-opt no-new-privileges --memory 192m \
-  -v wm-data:/data -p 127.0.0.1:9100:9100 -p 127.0.0.1:9101:9101 \
-  -e MCP_AUTH_KEY="$(openssl rand -hex 24)" \
-  -e INGEST_BASE_URLS='{"default":"http://127.0.0.1:9101"}' \
-  ghcr.io/davcs86/webhooks-mcp@sha256:<digest>
+docker build -f api/Dockerfile -t webhooks-mcp-api:dev .
+scripts/smoke.sh webhooks-mcp-api:dev
 ```
-
-`scripts/smoke.sh <image>` runs this and checks the contract end to end. Tests: `uv lock --check && uv run pytest -W error` (as CI runs them).
 
 ## Security model
 
-- **MCP**: bearer key compared in constant time; the key is never logged. The MCP port is the only one
-  that may be exposed beyond a private network, behind TLS.
-- **OAuth** (`static+oauth`, `oauth`): a token is accepted by issuer, audience and the `webhooks-mcp` scope only; there
-  is no subject list, so who may get such a token is decided at the issuer. Tokens and their claims are never logged;
-  a refusal logs only the mode and a fixed reason. Startup never contacts the issuer.
+- **MCP**: an OAuth access token is accepted by issuer, audience, the `webhooks-mcp` and `groups` scopes and a role
+  group; tokens and their claims are never logged. The MCP port is the only one that may be exposed beyond a private
+  network, behind TLS.
+- **The internal API** (8080) is never routed and needs `INTERNAL_API_TOKEN`.
 - **Ingestion has no authentication, by design.** Publish port 9101 only to a private network such as
   a tailnet. Minted names carry a random suffix and expire, but they are not secrets worth relying on.
 - **Payloads are untrusted third-party data.** They are returned only inside a `payload` field, and

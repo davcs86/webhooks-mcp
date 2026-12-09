@@ -1,0 +1,6 @@
+# Roles and the permissions each holds. reader is the directory group webhooks-mcp-reader (spec 8.1).
+roles:
+  reader: [event:read, event:mint]
+# Scopes a token can carry; webhooks-mcp is the scope every MCP client asks for.
+scopes:
+  webhooks-mcp: [event:read, event:mint]

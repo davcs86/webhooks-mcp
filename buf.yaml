@@ -1,0 +1,14 @@
+# tenantkit: generated, do not edit
+version: v2
+modules:
+  - path: proto
+deps:
+  - buf.build/bufbuild/protovalidate
+lint:
+  use:
+    - STANDARD
+  ignore:
+    - proto/tenantkit
+breaking:
+  use:
+    - FILE

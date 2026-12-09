@@ -1,8 +1,9 @@
 # Release — from a merge here to a running edge
 
-Merging to `main` deploys **nothing**. CI builds, smoke-tests and pushes `ghcr.io/davcs86/webhooks-mcp:<sha>`
-(and moves the tag `main` to it) and prints `ghcr.io/davcs86/webhooks-mcp@sha256:…` in the `image` job's
-summary (`.github/workflows/ci.yml`, job `image`). The edge keeps running the digest pinned in
+Merging to `main` deploys **nothing**. The tenant kit's CI (`.github/workflows/ci.yml`, kit-owned) checks the
+contracts and the API, builds and smoke-tests the image, pushes `ghcr.io/davcs86/webhooks-mcp:<sha>`, moves the tag
+`main` to it when the commit is still `main`'s head, and prints `ghcr.io/davcs86/webhooks-mcp@sha256:…` in the
+`image` job's summary. The edge keeps running the digest pinned in
 the owner's private config repo until that pin is changed.
 
 A change is live only after a second PR, in that config repo, that pins the new digest:
@@ -22,8 +23,8 @@ merge; that one changes nothing on the edge and can wait for the next real chang
 
 ## `release/legacy`
 
-Once the kit rewrite merges to `main`, a fix to the legacy (Python) image goes on the branch `release/legacy`, created
-from `main`'s head before that merge. CI pushes `ghcr.io/davcs86/webhooks-mcp:<sha>` from it and prints the digest in
+Since the kit rewrite merged to `main`, a fix to the legacy (Python) image goes on the branch `release/legacy`, created
+from `main`'s head before that merge; its own `.github/workflows/ci.yml`, the Python one, runs there. CI pushes `ghcr.io/davcs86/webhooks-mcp:<sha>` from it and prints the digest in
 the `image` job's summary, but never moves `:main`, which stays with `main`'s builds. So the daily bump does not pick
 a legacy build: pin it explicitly in the config repo with **Actions → bump-tenants → Run workflow**, `tenant` set to
 `webhooks-mcp` and `digests` set to `<image key>=sha256:<digest>`, where the image key is the one the registry gives
@@ -33,5 +34,7 @@ webhooks-mcp's image (`app` today) and the digest is the one from that `release/
 GHCR creates the package private on first push. The repo owner must set it to public once, because the edge
 pulls it without a credential (contract C7, `docs/contracts.md`).
 
-The base image and uv are pinned by digest/version in `Dockerfile` and `.github/workflows/ci.yml`; bump them
-deliberately, in one PR, and run the image check (`docker build` + `scripts/smoke.sh`).
+The Go and base images, the actions and the codegen image are pinned by the kit in its own files (`api/Dockerfile`,
+`.github/workflows/ci.yml`); they move with the kit version in `tenantkit.yaml` and `go.mod`, through
+`go tool tenantkit upgrade`, in one PR, with the image check (`docker build -f api/Dockerfile .` +
+`scripts/smoke.sh`).

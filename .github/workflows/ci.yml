@@ -1,64 +1,117 @@
+# tenantkit: generated, do not edit
 name: ci
 
 on:
   pull_request:
   push:
-    branches: [main, release/legacy]
+    branches: [main]
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+env:
+  CODEGEN_IMAGE: ghcr.io/davcs86/homelab-tenant-kit/codegen:v1.1.0
 
 jobs:
-  platform-manifest:
-    runs-on: ubuntu-latest
+  contracts:
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: pip install pyyaml==6.0.4 jsonschema==4.26.0
-      - run: scripts/platform-manifest-test.sh
-
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97  # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: "3.13"
-      - run: pip install uv==0.11.32
-      - run: uv sync --extra dev --frozen
-      - run: uv lock --check
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run pytest -W error
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: buf lint
+        run: docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" "$CODEGEN_IMAGE" lint
+      - name: buf breaking against the base branch
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if ! git ls-tree -r --name-only "origin/$BASE_REF" | grep -q '\.proto$'; then
+            echo "origin/$BASE_REF has no .proto files; nothing to compare."
+            exit 0
+          fi
+          mkdir -p "$RUNNER_TEMP/base"
+          git archive "origin/$BASE_REF" | tar -x -C "$RUNNER_TEMP/base"
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/workspace" -v "$RUNNER_TEMP/base:/base:ro" \
+            "$CODEGEN_IMAGE" breaking --against /base
+      - name: Generated code is fresh
+        run: |
+          go tool tenantkit gen
+          git add --intent-to-add --all
+          git diff --exit-code
+
+  api:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: gofmt
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi
+      - run: go vet ./...
+      - name: staticcheck
+        # Built with the module's Go: an older toolchain cannot load its packages.
+        env:
+          GOTOOLCHAIN: local
+        run: go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
+      - run: go test -race ./...
+      - name: Kit-owned files match tenantkit.yaml
+        run: go tool tenantkit check
+      - name: Manifest contract test
+        run: scripts/platform-manifest-test.sh
 
   image:
-    needs: test
-    runs-on: ubuntu-latest
+    needs: [contracts, api]
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - run: docker build --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t webhooks-mcp:ci .
-      - run: scripts/smoke.sh webhooks-mcp:ci
-      - name: Push to GHCR and print the digest
-        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/legacy')
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck scripts/*.sh
+      - run: docker build -f api/Dockerfile --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t webhooks-mcp-api:ci .
+      - name: The image carries this commit as its revision label
+        run: |
+          rev="$(docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' webhooks-mcp-api:ci)"
+          echo "webhooks-mcp-api: ${rev}"
+          test "$rev" = "$GITHUB_SHA"
+      - run: scripts/smoke.sh webhooks-mcp-api:ci
+      - name: Push by commit, then move :main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           ref="ghcr.io/davcs86/webhooks-mcp:${GITHUB_SHA}"
-          docker tag webhooks-mcp:ci "$ref"
+          docker tag webhooks-mcp-api:ci "$ref"
           docker push "$ref"
-          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
-            # Moving tag: deployments pin by digest and use this only to discover the newest build.
-            docker tag webhooks-mcp:ci ghcr.io/davcs86/webhooks-mcp:main
-            docker push ghcr.io/davcs86/webhooks-mcp:main
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$ref")"
+          echo "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
+          # A re-run of an older commit must not move :main back. The API, not git, as the checkout keeps no credential.
+          head="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo ":main was not moved: ${GITHUB_SHA} is no longer main's head (${head})" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-          sha="$(docker inspect --format '{{index .RepoDigests 0}}' "$ref")"
-          digest="ghcr.io/davcs86/webhooks-mcp@${sha##*@}"
-          echo "$digest"
-          echo "$digest" >> "$GITHUB_STEP_SUMMARY"
+          move_main() {
+            docker tag "$1:${GITHUB_SHA}" "$1:main"
+            docker push "$1:main"
+            sha="$(docker buildx imagetools inspect "$1:${GITHUB_SHA}" --format '{{json .Manifest}}' | jq -er .digest)"
+            main="$(docker buildx imagetools inspect "$1:main" --format '{{json .Manifest}}' | jq -er .digest)"
+            echo "$1:main@${main}" | tee -a "$GITHUB_STEP_SUMMARY"
+            test "$main" = "$sha"
+          }
+          move_main ghcr.io/davcs86/webhooks-mcp

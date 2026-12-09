@@ -1,8 +1,9 @@
+# tenantkit: generated, do not edit
+# The API image is built from go.mod, go.sum, api/, gen/ and, when present, vendor/.
 *
-!pyproject.toml
-!uv.lock
-!README.md
-!LICENSE
-!src/
-**/__pycache__
-**/*.pyc
+!go.mod
+!go.sum
+!api/
+!gen/
+!vendor/
+**/*_test.go

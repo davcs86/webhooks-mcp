@@ -1,0 +1,15 @@
+kit: v1.1.0
+name: webhooks-mcp
+repository: github.com/davcs86/webhooks-mcp
+image: {registry: ghcr.io/davcs86, repositories: {api: ghcr.io/davcs86/webhooks-mcp}}
+parts: [api, mcp]
+store: sqlite
+identity: [sso]
+acl: {resource_grants: false}
+external_accounts: provision
+service_auth: token
+exposure: public
+ports: {mcp: 9100}
+listeners: {ingest: 9101}
+mcp: {wire: compat, server_name: webhooks-mcp, max_connections: 200, advertised_scopes: [openid, profile]}
+backup: false
