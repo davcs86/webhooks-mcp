@@ -1,6 +1,7 @@
 import logging
 from datetime import timedelta
 
+import jwt
 import pytest
 
 from mcp_fixtures import KEY, serve
@@ -191,3 +192,12 @@ async def test_static_mode_logs_no_refusal(mcp_http, caplog):
     caplog.set_level(logging.DEBUG)
     await mcp_http.post("/mcp", json=INIT, headers=MCP_HEADERS)
     assert not [r for r in caplog.records if r.name == LOGGER]
+
+
+async def test_unexpected_library_error_in_fetch_is_503(oauth_http, issuer, monkeypatch):
+    def load(_doc):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(jwt.PyJWKSet, "from_dict", staticmethod(load))
+    r = await oauth_http.post("/mcp", json=INIT, headers=_bearer(issuer.token()))
+    assert (r.status_code, r.json()) == (503, {"error": "issuer unavailable"})
