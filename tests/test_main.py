@@ -288,7 +288,7 @@ async def _full_disk(self):
 
 async def test_run_reports_a_failed_startup_sweep_as_store_error(settings, ports, monkeypatch):
     monkeypatch.setattr("webhooks_mcp.store.EventStore.sweep", _full_disk)
-    with pytest.raises(StoreOpenError, match="DATA_DIR"):
+    with pytest.raises(StoreOpenError, match="^startup sweep failed: database or disk is full$"):
         await run(settings, mcp_port=ports[0], ingest_port=ports[1], host="127.0.0.1")
 
 
@@ -301,4 +301,5 @@ def test_cli_exits_2_when_the_startup_sweep_fails(tmp_path, monkeypatch, capsys)
     with pytest.raises(SystemExit) as exit_:
         cli()
     err = capsys.readouterr().err.strip().splitlines()
-    assert exit_.value.code == 2 and len(err) == 1 and err[0].startswith("error: DATA_DIR")
+    assert exit_.value.code == 2
+    assert err == ["error: startup sweep failed: database or disk is full"]
