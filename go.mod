@@ -46,4 +46,4 @@ require (
 
 tool github.com/davcs86/homelab-tenant-kit/go/cmd/tenantkit
 
-replace github.com/davcs86/homelab-tenant-kit/go => github.com/davcs86/homelab-tenant-kit/go v1.0.1-0.20261209191259-c8ce9e7e5de3
+replace github.com/davcs86/homelab-tenant-kit/go => github.com/davcs86/homelab-tenant-kit/go v1.0.1-0.20261209201703-d5535d517e5f

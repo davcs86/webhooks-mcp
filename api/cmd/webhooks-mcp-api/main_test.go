@@ -38,6 +38,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	aclfiles "github.com/davcs86/webhooks-mcp/api/acl"
+	"github.com/davcs86/webhooks-mcp/api/internal/legacy"
 	"github.com/davcs86/webhooks-mcp/api/internal/listeners"
 	"github.com/davcs86/webhooks-mcp/api/internal/service"
 	"github.com/davcs86/webhooks-mcp/api/internal/store/migrations"
@@ -596,17 +597,22 @@ func TestNoImportWithoutImportFrom(t *testing.T) {
 	}
 }
 
-// TestImportFromWithStubRefusesNoImporter: the stub refuses with no_importer; while pending, admin and migrate refuse
-// but --import-status answers; serve then answers only /healthz, 503 with the code, on the kit's listeners.
-func TestImportFromWithStubRefusesNoImporter(t *testing.T) {
+// TestImportFromAnUnknownSourceRefuses: a file no importer knows refuses, with no_importer from the stub
+// (importer.NoSource) or source_unknown from a real importer's Identify; while pending, admin and migrate refuse but
+// --import-status answers; serve then answers only /healthz, 503 with the code, on the kit's listeners.
+func TestImportFromAnUnknownSourceRefuses(t *testing.T) {
+	reason := importer.CodeSourceUnknown
+	if _, stub := legacy.New().(importer.NoSource); stub {
+		reason = importer.CodeNoImporter
+	}
 	ctx := context.Background()
 	data, from := t.TempDir(), t.TempDir()
 	importertest.Legacy(t, filepath.Join(from, "webhooks-mcp.db"), 2)
 	getenv := func(k string) string { return map[string]string{"DATA_DIR": data, "IMPORT_FROM": from}[k] }
 	for _, flag := range []string{"--import-check", "--import"} {
 		var r *importer.Refusal
-		if err := run(ctx, []string{"migrate", flag}, getenv, nil, io.Discard, io.Discard); !errors.As(err, &r) || r.Code != importer.CodeNoImporter {
-			t.Fatalf("migrate %s: err %v, want refusal %s", flag, err, importer.CodeNoImporter)
+		if err := run(ctx, []string{"migrate", flag}, getenv, nil, io.Discard, io.Discard); !errors.As(err, &r) || r.Code != reason {
+			t.Fatalf("migrate %s: err %v, want refusal %s", flag, err, reason)
 		}
 	}
 	for _, args := range [][]string{{"admin", "list"}, {"migrate"}} {
@@ -619,7 +625,7 @@ func TestImportFromWithStubRefusesNoImporter(t *testing.T) {
 		t.Fatalf("--import-status: printed %q, err %v; want no marker", out.String(), err)
 	}
 
-	rt := refused(&importer.Refusal{Code: importer.CodeNoImporter})
+	rt := refused(&importer.Refusal{Code: reason})
 	want := []string{listenAddr, mcpListenAddr}
 	if len(rt.Listeners) != 0 || len(rt.Tasks) != 0 || len(rt.Servers) != len(want) {
 		t.Fatalf("%d servers, %d listeners, %d tasks; want %d servers only", len(rt.Servers), len(rt.Listeners), len(rt.Tasks), len(want))
@@ -633,7 +639,7 @@ func TestImportFromWithStubRefusesNoImporter(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = res.Body.Close()
-		if s.Addr != want[i] || code != http.StatusServiceUnavailable || body != "{\"status\":\"unavailable\",\"reason\":\"no_importer\"}\n" ||
+		if s.Addr != want[i] || code != http.StatusServiceUnavailable || body != "{\"status\":\"unavailable\",\"reason\":\""+reason+"\"}\n" ||
 			header.Get("Content-Type") != "application/json" || res.StatusCode != http.StatusNotFound {
 			t.Fatalf("%s: /healthz %d %v %q, / %d; want %s answering 503 with the code and nothing else", s.Addr, code, header, body, res.StatusCode, want[i])
 		}

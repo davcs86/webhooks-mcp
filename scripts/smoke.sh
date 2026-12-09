@@ -95,8 +95,9 @@ grep -q "/data/webhooks-mcp.db has tables and no tenantkit_schema_version" <<<"$
 if grep -q smoke_legacy_rows <<<"$out"; then fail "legacy data" "the refusal prints what the file holds"; fi
 pass "a legacy file under the kit's name refuses start"
 
-# The same file as IMPORT_FROM, mounted read-only: the tenant-owned stub imports nothing, so the import refuses with
-# no_importer, and serve stays up answering only /healthz, 503 with the code, on the kit's listeners.
+# The same file as IMPORT_FROM, mounted read-only: no importer knows it, so the import refuses, with no_importer from
+# the tenant-owned stub or source_unknown from a real importer, and serve stays up answering only /healthz, 503 with
+# the code, on the kit's listeners; both listeners and the one log line name the same code.
 docker run -d --name "$NAME" "${HARDENED[@]}" -v "${IMPORT_VOLUME}:/data" -v "${LEGACY}:/legacy:ro" -e IMPORT_FROM=/legacy \
   -p "127.0.0.1:${PORT}:8080" -p "127.0.0.1:${MCP_PORT}:9100" -e INTERNAL_API_TOKEN="$TOKEN" \
   "${SSO_ENV[@]}" "${TENANT_ENV[@]}" "$IMAGE" >/dev/null
@@ -105,22 +106,30 @@ for _ in $(seq 1 30); do
   status="$(curl -sS -o "$IMPORT_OUT" -w '%{http_code}' "http://127.0.0.1:${PORT}/healthz" 2>/dev/null)" && break
   sleep 1
 done
+code=""
 refused_on() {
-  local port="$1"
+  local port="$1" c found=""
   status="$(curl -sS -o "$IMPORT_OUT" -w '%{http_code}' "http://127.0.0.1:${port}/healthz")" || fail "import" "no answer on ${port}"
   [ "$status" = 503 ] || fail "import" "/healthz on ${port} answered ${status}, want 503"
-  printf '{"status":"unavailable","reason":"no_importer"}\n' | cmp -s - "$IMPORT_OUT" ||
-    fail "import" "/healthz on ${port} answered $(cat "$IMPORT_OUT")"
+  for c in no_importer source_unknown; do
+    if printf '{"status":"unavailable","reason":"%s"}\n' "$c" | cmp -s - "$IMPORT_OUT"; then found="$c"; fi
+  done
+  if [ -z "$found" ] || [ "${code:-$found}" != "$found" ]; then
+    fail "import" "/healthz on ${port} answered $(cat "$IMPORT_OUT")${code:+, want ${code}}"
+  fi
+  code="$found"
   status="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/")"
   [ "$status" = 404 ] || fail "import" "/ on ${port} answered ${status}, want 404"
 }
 refused_on "$PORT"
 refused_on "$MCP_PORT"
 [ "$(docker inspect --format '{{.State.Running}}' "$NAME")" = true ] || fail "import" "serve exited"
-[ "$(docker logs "$NAME" 2>&1 | grep -c '"msg":"import refused".*"reason":"no_importer"')" = 1 ] ||
-  fail "import" "not one log line naming the refusal"
+refusals="$(docker logs "$NAME" 2>&1 | grep '"msg":"import refused"' || true)"
+if [ "$(grep -c . <<<"$refusals")" != 1 ] || ! grep -q "\"reason\":\"${code}\"" <<<"$refusals"; then
+  fail "import" "not one log line naming the refusal ${code}"
+fi
 docker rm -f "$NAME" >/dev/null
-pass "an import the stub cannot do refuses with no_importer and serves only /healthz"
+pass "an import of a source the importer does not know refuses and serves only /healthz"
 
 docker volume create "$VOLUME" >/dev/null
 docker run -d --name "$NAME" "${HARDENED[@]}" -v "$VOLUME":/data -p "127.0.0.1:${PORT}:8080" \
