@@ -141,6 +141,7 @@ def main() -> None:
 
     server = ThreadingHTTPServer((host, int(port)), Handler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     ctx.load_cert_chain(cert, keyfile)
     server.socket = ctx.wrap_socket(server.socket, server_side=True)
     fd = os.open(out + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
