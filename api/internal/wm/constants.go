@@ -24,8 +24,10 @@ const (
 	RowOverheadBytes            = 1024
 	MaxEventNameChars           = 128
 	MintedSuffixChars           = 12
-	DefaultPageSize             = 20
 )
+
+// list_events' default page size, 20, is the proto's py_default on page_size (webhooks_mcp.proto), the one place the
+// compat wire fills it from; TestAbsentPageSizeIs20ExplicitZeroIs1 pins it.
 
 // Measured on the preparatory image (OQ-5): the deepest nesting a body may have, the most digits an integer may have.
 const (
