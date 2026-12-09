@@ -104,7 +104,7 @@ class JwksCache:
             raise _FetchFailed("issuer_mismatch")
         jwks_uri = discovery.get("jwks_uri")
         if not isinstance(jwks_uri, str):
-            raise _FetchFailed("bad_discovery")
+            raise _FetchFailed("bad_jwks_uri")
         parts, origin = urlsplit(jwks_uri), urlsplit(self._issuer)
         if parts.scheme != "https" or (parts.hostname, parts.port or 443) != (
             origin.hostname,
