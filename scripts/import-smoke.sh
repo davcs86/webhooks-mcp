@@ -251,10 +251,16 @@ print(c.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", ("events",)).f
 [[ $k =~ ^[0-9]+$ ]] || fail "rollback" "the kit's sequence is ${k}"
 back="$(volume rollback)"
 clone "$legacy" "$back"
-py "import sqlite3
-c = sqlite3.connect('/v/events.db')
-c.execute(\"UPDATE sqlite_sequence SET seq = ? WHERE name = 'events'\", (${k} + 1000,))
-c.commit()" -v "$back":/v
+# The runbook's raise (§9 step 7): at least K + 1000, inserting the row if it is absent, then read back.
+raised="$(py "import sqlite3
+c = sqlite3.connect('/v/events.db', isolation_level=None)
+c.executescript(\"\"\"BEGIN IMMEDIATE;
+UPDATE sqlite_sequence SET seq = MAX(seq, ${k} + 1000) WHERE name = 'events';
+INSERT INTO sqlite_sequence (name, seq) SELECT 'events', ${k} + 1000
+  WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'events');
+COMMIT;\"\"\")
+print(c.execute(\"SELECT seq FROM sqlite_sequence WHERE name = 'events'\").fetchone()[0])" -v "$back":/v)"
+[ "$raised" -ge $((k + 1000)) ] || fail "rollback" "the raised sequence reads ${raised}, under ${k} + 1000"
 CURRENT="${P}-legacy"
 docker run -d --name "$CURRENT" "${HARDENED[@]}" -v "$back":/data -e MCP_AUTH_KEY="$TOKEN" \
   -e "INGEST_BASE_URLS={\"default\":\"http://127.0.0.1:${INGEST_PORT}\"}" \
