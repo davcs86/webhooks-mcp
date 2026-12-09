@@ -215,43 +215,55 @@ def build_mcp_app(
             scopes_supported=[REQUIRED_SCOPE],
         )
 
-    async def oauth_refusal(headers) -> tuple[int, str, str | None, str] | None:
-        values = [v for k, v in headers if k == b"authorization"]
-        if len(values) > 1:
-            return 401, "unauthorized", f"Bearer {meta}", "invalid"
-        if not values:
-            return 401, "unauthorized", f"Bearer {meta}", "missing"
-        value = values[0]
-        if expected is not None and hmac.compare_digest(value, expected):
+        async def oauth_refusal(headers) -> tuple[int, str, str | None, str] | None:
+            values = [v for k, v in headers if k == b"authorization"]
+            if len(values) > 1:
+                return 401, "unauthorized", f"Bearer {meta}", "invalid"
+            if not values:
+                return 401, "unauthorized", f"Bearer {meta}", "missing"
+            value = values[0]
+            if expected is not None and hmac.compare_digest(value, expected):
+                return None
+            token = value[len(_BEARER) :]
+            if (
+                not value.startswith(_BEARER)
+                or not token.isascii()
+                or not _TOKEN_RE.fullmatch(token)
+            ):
+                return 401, "unauthorized", f"Bearer {meta}", "invalid"
+            try:
+                access = await verifier.verify_token(token.decode("ascii"))
+            except IssuerUnavailable:
+                return 503, "issuer unavailable", None, "issuer_unavailable"
+            if access is None:
+                return 401, "unauthorized", f'Bearer error="invalid_token", {meta}', "invalid"
+            if REQUIRED_SCOPE not in access.scopes:
+                challenge = f'Bearer error="insufficient_scope", scope="{REQUIRED_SCOPE}", {meta}'
+                return 403, "insufficient_scope", challenge, "scope"
             return None
-        token = value[len(_BEARER) :]
-        if not value.startswith(_BEARER) or not token.isascii() or not _TOKEN_RE.fullmatch(token):
-            return 401, "unauthorized", f"Bearer {meta}", "invalid"
-        try:
-            access = await verifier.verify_token(token.decode("ascii"))
-        except IssuerUnavailable:
-            return 503, "issuer unavailable", None, "issuer_unavailable"
-        if access is None:
-            return 401, "unauthorized", f'Bearer error="invalid_token", {meta}', "invalid"
-        if REQUIRED_SCOPE not in access.scopes:
-            challenge = f'Bearer error="insufficient_scope", scope="{REQUIRED_SCOPE}", {meta}'
-            return 403, "insufficient_scope", challenge, "scope"
-        return None
+
+        async def refusal(headers) -> tuple[int, str, str | None] | None:
+            found = await oauth_refusal(headers)
+            if found is None:
+                return None
+            status, error, challenge, reason = found
+            log.info("mcp auth refused: mode=%s reason=%s", mode, reason)
+            return status, error, challenge
+
+    else:
+
+        async def refusal(headers) -> tuple[int, str, str | None] | None:
+            presented = dict(headers).get(b"authorization", b"")
+            if hmac.compare_digest(presented, expected):
+                return None
+            return 401, "unauthorized", "Bearer"
 
     class McpEndpoint:
         async def __call__(self, scope, receive, send) -> None:
-            if mode in OAUTH_MODES:
-                refusal = await oauth_refusal(scope["headers"])
-                if refusal is not None:
-                    status, error, challenge, reason = refusal
-                    log.info("mcp auth refused: mode=%s reason=%s", mode, reason)
-                    await respond(scope, receive, send, status, error, challenge)
-                    return
-            else:
-                presented = dict(scope["headers"]).get(b"authorization", b"")
-                if not hmac.compare_digest(presented, expected):
-                    await respond(scope, receive, send, 401, "unauthorized", "Bearer")
-                    return
+            found = await refusal(scope["headers"])
+            if found is not None:
+                await respond(scope, receive, send, *found)
+                return
             await session_manager.handle_request(scope, receive, send)
 
     async def healthz(_request) -> JSONResponse:
