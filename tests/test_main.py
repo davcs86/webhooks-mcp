@@ -3,6 +3,7 @@ import json
 import os
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -11,7 +12,7 @@ import httpx
 import pytest
 
 from webhooks_mcp.constants import INGEST_MAX_CONCURRENT_REQUESTS, MAX_CONCURRENT_REQUESTS
-from webhooks_mcp.main import StoreOpenError, run
+from webhooks_mcp.main import StoreOpenError, cli, run
 from webhooks_mcp.store import EventStore
 
 pytest_plugins = ["mcp_fixtures"]
@@ -279,3 +280,25 @@ async def test_ingest_listener_has_its_own_lower_concurrency_limit(held_inserts,
         codes = [r.status_code for r in await asyncio.gather(*posts)]
     assert set(codes) == {201, 503}
     assert codes.count(201) <= INGEST_MAX_CONCURRENT_REQUESTS < MAX_CONCURRENT_REQUESTS
+
+
+async def _full_disk(self):
+    raise sqlite3.OperationalError("database or disk is full")
+
+
+async def test_run_reports_a_failed_startup_sweep_as_store_error(settings, ports, monkeypatch):
+    monkeypatch.setattr("webhooks_mcp.store.EventStore.sweep", _full_disk)
+    with pytest.raises(StoreOpenError, match="DATA_DIR"):
+        await run(settings, mcp_port=ports[0], ingest_port=ports[1], host="127.0.0.1")
+
+
+def test_cli_exits_2_when_the_startup_sweep_fails(tmp_path, monkeypatch, capsys):
+    for k, v in {**GOOD, "DATA_DIR": str(tmp_path)}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("AUTH_MODE", raising=False)
+    monkeypatch.setattr("webhooks_mcp.store.EventStore.sweep", _full_disk)
+    monkeypatch.setattr("webhooks_mcp.main._setup_logging", lambda: None)
+    with pytest.raises(SystemExit) as exit_:
+        cli()
+    err = capsys.readouterr().err.strip().splitlines()
+    assert exit_.value.code == 2 and len(err) == 1 and err[0].startswith("error: DATA_DIR")
