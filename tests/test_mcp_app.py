@@ -279,3 +279,24 @@ async def test_minted_flow_end_to_end(store, settings, ingest, clock):
     assert waited["events"][0]["payload"] == listed["events"][0]["payload"] == body
     clock.advance(EVENT_TTL + timedelta(seconds=1))
     assert (await ingest.post(path, json=body)).status_code == 404
+
+
+async def test_store_marks_rows_it_did_not_inline(store):
+    await store.insert("a.b", '{"s":1}', None, None)
+    await store.insert("a.b", '"' + "x" * 20 + '"', None, None)
+    await store.insert("a.b", "null", None, None)
+    small, large, null = await store.list("a.b", 0, 10, inline_max_bytes=7)
+    assert (small.truncated, large.truncated, null.truncated) == (False, True, False)
+    assert (large.payload, null.payload) == (None, None)
+    assert not any(e.truncated for e in await store.list("a.b", 0, 10))
+    assert (await store.get(large.event_id)).truncated is False
+
+
+async def test_payload_truncated_follows_the_threshold_the_store_used(store, monkeypatch):
+    monkeypatch.setattr("webhooks_mcp.mcp_app.INLINE_PAYLOAD_BYTES", 9)
+    await store.insert("a.b", '"1234567"', None, None)  # 9 bytes: inlined
+    await store.insert("a.b", '"12345678"', None, None)  # 10 bytes: flagged
+    for r in (await list_events(store, "a.b"), await wait_for_event(store, "a.b", timeout_s=0)):
+        at, over = r["events"]
+        assert at["payload"] == "1234567" and "payload_truncated" not in at
+        assert over["payload_truncated"] is True and "payload" not in over

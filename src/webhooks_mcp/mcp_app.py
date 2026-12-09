@@ -41,7 +41,7 @@ def _cursor(after_seq: int) -> int:
     return min(max(after_seq, 0), _MAX_SEQ)
 
 
-def _event(e: Event, *, inline_only: bool) -> dict[str, Any]:
+def _event(e: Event) -> dict[str, Any]:
     out: dict[str, Any] = {
         "event_id": e.event_id,
         "seq": e.seq,
@@ -50,7 +50,7 @@ def _event(e: Event, *, inline_only: bool) -> dict[str, Any]:
         "source_ip": e.source_ip,
         "payload_bytes": e.payload_bytes,
     }
-    if inline_only and e.payload_bytes > INLINE_PAYLOAD_BYTES:
+    if e.truncated:
         out["payload_truncated"] = True
     else:
         out["payload"] = e.payload
@@ -59,7 +59,7 @@ def _event(e: Event, *, inline_only: bool) -> dict[str, Any]:
 
 def _page(events: list[Event], after_seq: int) -> dict[str, Any]:
     return {
-        "events": [_event(e, inline_only=True) for e in events],
+        "events": [_event(e) for e in events],
         "next_after_seq": events[-1].seq if events else after_seq,
     }
 
@@ -85,7 +85,7 @@ async def get_event(store: EventStore, event_id: str) -> dict[str, Any]:
     event = await store.get(event_id)
     if event is None:
         raise ToolError(f"NOT_FOUND: {event_id}")
-    return _event(event, inline_only=False)
+    return _event(event)
 
 
 async def wait_for_event(
