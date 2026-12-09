@@ -36,7 +36,7 @@ curl -X POST http://127.0.0.1:9101/hooks/minted.demo-k7q2xw4mzr3p -d '{"any":"js
 | Not JSON, bad or missing `event_name`, missing `payload`, `minted.` prefix on the typed endpoint | 422 `{"error"}` |
 | Body over 256 KiB | 413 |
 | Minted name never issued or expired | 404 |
-| More than 32 requests already in flight on the ingest listener | 503 (retry later) |
+| 31 other connections already open on the ingest listener (a limit of 32 connections, this one included) | 503 (retry later) |
 
 `event_name` matches `^[a-z0-9][a-z0-9._-]{0,127}$`.
 

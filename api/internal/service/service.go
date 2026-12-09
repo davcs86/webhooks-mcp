@@ -76,6 +76,14 @@ func (s *Service) Ingest(ctx context.Context, name, payload string, sourceIP, id
 	return ev, dup, err
 }
 
+// ValidName reports whether name is a valid event name.
+func (s *Service) ValidName(name string) bool { return s.events.ValidName(name) }
+
+// MintedActive reports whether name was minted and has not expired.
+func (s *Service) MintedActive(ctx context.Context, name string) (bool, error) {
+	return s.events.IsMintedActive(ctx, name)
+}
+
 func invalidArgument(arg string) error {
 	return connect.NewError(connect.CodeInvalidArgument, errors.New(arg))
 }

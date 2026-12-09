@@ -26,3 +26,12 @@ const (
 	MintedSuffixChars           = 12
 	DefaultPageSize             = 20
 )
+
+// Measured on the preparatory image (OQ-5): the deepest nesting a body may have, the most digits an integer may have.
+const (
+	MaxJSONDepth     = 9994
+	MaxJSONIntDigits = 4300
+)
+
+// IngestReadHeaderSeconds bounds a request's headers on the ingest listener, as the kit bounds its own listeners'.
+const IngestReadHeaderSeconds = 10
