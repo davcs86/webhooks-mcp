@@ -5,21 +5,26 @@ set -euo pipefail
 IMAGE="${1:?usage: smoke.sh <image-ref>}"
 SUFFIX="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 NAME="wm-smoke-${SUFFIX}"
+OAUTH_NAME="${NAME}-oauth"
+CURRENT="$NAME"
 VOLUME="wm-smoke-${SUFFIX}"
 MCP="http://127.0.0.1:9100"
 INGEST="http://127.0.0.1:9101"
 KEY="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 ACCEPT='application/json, text/event-stream'
+RESOURCE="https://webhooks-mcp.smoke.invalid/mcp"
+META_URL="https://webhooks-mcp.smoke.invalid/.well-known/oauth-protected-resource/mcp"
 
 cleanup() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker rm -f "$OAUTH_NAME" >/dev/null 2>&1 || true
   docker volume rm "$VOLUME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 fail() {
   echo "FAIL: $*" >&2
-  docker logs "$NAME" >&2 || true
+  docker logs "$CURRENT" >&2 || true
   exit 1
 }
 
@@ -47,17 +52,24 @@ mcp_call() {
 }
 
 list_events() {
-  mcp_call '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_events","arguments":{"event_name":"smoke.test"}}}'
+  mcp_call "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"list_events\",\"arguments\":{\"event_name\":\"$1\"}}}"
+}
+
+# Extra arguments (e.g. -e AUTH_MODE=...) go before the image.
+start_container() {
+  CURRENT="$1"
+  shift
+  docker run -d --name "$CURRENT" \
+    --read-only --cap-drop ALL --security-opt no-new-privileges --memory 192m \
+    -v "$VOLUME":/data \
+    -p 127.0.0.1:9100:9100 -p 127.0.0.1:9101:9101 \
+    -e MCP_AUTH_KEY="$KEY" \
+    -e INGEST_BASE_URLS='{"default":"http://127.0.0.1:9101"}' \
+    "$@" "$IMAGE" >/dev/null
 }
 
 docker volume create "$VOLUME" >/dev/null
-docker run -d --name "$NAME" \
-  --read-only --cap-drop ALL --security-opt no-new-privileges --memory 192m \
-  -v "$VOLUME":/data \
-  -p 127.0.0.1:9100:9100 -p 127.0.0.1:9101:9101 \
-  -e MCP_AUTH_KEY="$KEY" \
-  -e INGEST_BASE_URLS='{"default":"http://127.0.0.1:9101"}' \
-  "$IMAGE" >/dev/null
+start_container "$NAME"
 
 wait_healthy
 
@@ -89,12 +101,19 @@ case "$init" in
 esac
 
 stored_pattern='"ok": ?true'
-listed="$(list_events)"
+listed="$(list_events smoke.test)"
 echo "$listed" | grep -Eq "$stored_pattern" || fail "list_events lacks the stored payload"
+
+minted="$(mcp_call '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mint_webhook_url","arguments":{"label":"smoke"}}}' \
+  | grep -Eo 'minted\.smoke-[a-z2-7]+' | head -n 1 || true)"
+[ -n "$minted" ] || fail "mint_webhook_url returned no minted event name"
+code="$(status -X POST "$INGEST/hooks/$minted" -H 'Content-Type: application/json' -d '{"minted":true}')"
+[ "$code" = "201" ] || fail "POST ingest /hooks/{name}: expected 201, got $code"
+list_events "$minted" | grep -Eq '"minted": ?true' || fail "list_events lacks the minted payload"
 
 docker restart "$NAME" >/dev/null
 wait_healthy
-listed="$(list_events)"
+listed="$(list_events smoke.test)"
 echo "$listed" | grep -Eq "$stored_pattern" || fail "event lost across container restart"
 
 start="$(date +%s)"
@@ -102,5 +121,27 @@ rc="$(docker stop --time 10 "$NAME" >/dev/null && docker inspect --format '{{.St
 elapsed="$(($(date +%s) - start))"
 [ "$rc" = "0" ] || fail "docker stop: expected exit code 0, got $rc"
 [ "$elapsed" -lt 10 ] || fail "docker stop took ${elapsed}s (limit 10 s)"
+
+# OAuth wiring needs no live issuer: metadata, the 401 challenge and the static key.
+start_container "$OAUTH_NAME" -e AUTH_MODE=static+oauth \
+  -e OAUTH_ISSUER=https://issuer.smoke.invalid -e OAUTH_RESOURCE="$RESOURCE"
+wait_healthy
+
+body="$(curl -sS -w '\n%{http_code}' "$MCP/.well-known/oauth-protected-resource/mcp")"
+code="${body##*$'\n'}"
+[ "$code" = "200" ] || fail "GET protected resource metadata: expected 200, got $code"
+echo "$body" | grep -Fq "\"resource\":\"$RESOURCE\"" || fail "metadata lacks the configured resource"
+
+resp="$(curl -sS -D - -o /dev/null -w '%{http_code}' -X POST "$MCP/mcp" | tr -d '\r')"
+code="${resp##*$'\n'}"
+[ "$code" = "401" ] || fail "POST /mcp without credentials (static+oauth): expected 401, got $code"
+echo "$resp" | grep -Fixq "www-authenticate: Bearer resource_metadata=\"$META_URL\"" \
+  || fail "401 lacks WWW-Authenticate with resource_metadata"
+
+init="$(mcp_call '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}')"
+case "$init" in
+  *'"serverInfo"'*) ;;
+  *) fail "static key in static+oauth: MCP initialize returned no serverInfo" ;;
+esac
 
 echo "smoke: ok"
