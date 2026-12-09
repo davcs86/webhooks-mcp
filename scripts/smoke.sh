@@ -6,6 +6,7 @@ IMAGE="${1:?usage: smoke.sh <image-ref>}"
 SUFFIX="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 NAME="wm-smoke-${SUFFIX}"
 OAUTH_NAME="${NAME}-oauth"
+OAUTH_ONLY_NAME="${NAME}-oauth-only"
 CURRENT="$NAME"
 VOLUME="wm-smoke-${SUFFIX}"
 MCP="http://127.0.0.1:9100"
@@ -18,6 +19,7 @@ META_URL="https://webhooks-mcp.smoke.invalid/.well-known/oauth-protected-resourc
 cleanup() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker rm -f "$OAUTH_NAME" >/dev/null 2>&1 || true
+  docker rm -f "$OAUTH_ONLY_NAME" >/dev/null 2>&1 || true
   docker volume rm "$VOLUME" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -63,13 +65,27 @@ start_container() {
     --read-only --cap-drop ALL --security-opt no-new-privileges --memory 192m \
     -v "$VOLUME":/data \
     -p 127.0.0.1:9100:9100 -p 127.0.0.1:9101:9101 \
-    -e MCP_AUTH_KEY="$KEY" \
     -e INGEST_BASE_URLS='{"default":"http://127.0.0.1:9101"}' \
     "$@" "$IMAGE" >/dev/null
 }
 
+# Needs no live issuer: the protected resource metadata and the 401 challenge.
+check_oauth_wiring() {
+  local mode="$1" body code resp challenge
+  body="$(curl -sS -w '\n%{http_code}' "$MCP/.well-known/oauth-protected-resource/mcp")"
+  code="${body##*$'\n'}"
+  [ "$code" = "200" ] || fail "GET protected resource metadata ($mode): expected 200, got $code"
+  echo "$body" | grep -Fq "\"resource\":\"$RESOURCE\"" || fail "metadata lacks the configured resource ($mode)"
+  resp="$(curl -sS -D - -o /dev/null -w '%{http_code}' -X POST "$MCP/mcp" | tr -d '\r')"
+  code="${resp##*$'\n'}"
+  [ "$code" = "401" ] || fail "POST /mcp without credentials ($mode): expected 401, got $code"
+  challenge="$(printf '%s\n' "$resp" | sed -n 's/^[Ww][Ww][Ww]-[Aa][Uu][Tt][Hh][Ee][Nn][Tt][Ii][Cc][Aa][Tt][Ee]: //p')"
+  [ "$challenge" = "Bearer resource_metadata=\"$META_URL\"" ] \
+    || fail "401 lacks WWW-Authenticate with resource_metadata ($mode)"
+}
+
 docker volume create "$VOLUME" >/dev/null
-start_container "$NAME"
+start_container "$NAME" -e MCP_AUTH_KEY="$KEY"
 
 wait_healthy
 
@@ -106,9 +122,11 @@ echo "$listed" | grep -Eq "$stored_pattern" || fail "list_events lacks the store
 
 mint_reply="$(mcp_call '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mint_webhook_url","arguments":{"label":"smoke"}}}')" \
   || fail "mint_webhook_url call failed"
-minted="$(echo "$mint_reply" | grep -Eo 'minted\.smoke-[a-z2-7]+' | head -n 1 || true)"
-[ -n "$minted" ] || fail "mint_webhook_url returned no minted event name"
-code="$(status -X POST "$INGEST/hooks/$minted" -H 'Content-Type: application/json' -d '{"minted":true}')"
+minted_re='"urls": ?\{"default": ?"https?://[^/"]+(/hooks/(minted\.smoke-[a-z2-7]+))"'
+[[ $mint_reply =~ $minted_re ]] || fail "mint_webhook_url returned no default URL for a minted name"
+minted_path="${BASH_REMATCH[1]}"
+minted="${BASH_REMATCH[2]}"
+code="$(status -X POST "$INGEST$minted_path" -H 'Content-Type: application/json' -d '{"minted":true}')"
 [ "$code" = "201" ] || fail "POST ingest /hooks/{name}: expected 201, got $code"
 listed="$(list_events "$minted")"
 echo "$listed" | grep -Eq '"minted": ?true' || fail "list_events lacks the minted payload"
@@ -125,26 +143,23 @@ elapsed="$(($(date +%s) - start))"
 [ "$elapsed" -lt 10 ] || fail "docker stop took ${elapsed}s (limit 10 s)"
 
 # OAuth wiring needs no live issuer: metadata, the 401 challenge and the static key.
-start_container "$OAUTH_NAME" -e AUTH_MODE=static+oauth \
+start_container "$OAUTH_NAME" -e MCP_AUTH_KEY="$KEY" -e AUTH_MODE=static+oauth \
   -e OAUTH_ISSUER=https://issuer.smoke.invalid -e OAUTH_RESOURCE="$RESOURCE"
 wait_healthy
 
-body="$(curl -sS -w '\n%{http_code}' "$MCP/.well-known/oauth-protected-resource/mcp")"
-code="${body##*$'\n'}"
-[ "$code" = "200" ] || fail "GET protected resource metadata: expected 200, got $code"
-echo "$body" | grep -Fq "\"resource\":\"$RESOURCE\"" || fail "metadata lacks the configured resource"
-
-resp="$(curl -sS -D - -o /dev/null -w '%{http_code}' -X POST "$MCP/mcp" | tr -d '\r')"
-code="${resp##*$'\n'}"
-[ "$code" = "401" ] || fail "POST /mcp without credentials (static+oauth): expected 401, got $code"
-challenge="$(printf '%s\n' "$resp" | sed -n 's/^[Ww][Ww][Ww]-[Aa][Uu][Tt][Hh][Ee][Nn][Tt][Ii][Cc][Aa][Tt][Ee]: //p')"
-[ "$challenge" = "Bearer resource_metadata=\"$META_URL\"" ] \
-  || fail "401 lacks WWW-Authenticate with resource_metadata"
+check_oauth_wiring static+oauth
 
 init="$(mcp_call '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}')"
 case "$init" in
   *'"serverInfo"'*) ;;
   *) fail "static key in static+oauth: MCP initialize returned no serverInfo" ;;
 esac
+
+docker stop --time 10 "$OAUTH_NAME" >/dev/null
+# The edge's mode (WM-08): oauth with no static key.
+start_container "$OAUTH_ONLY_NAME" -e AUTH_MODE=oauth \
+  -e OAUTH_ISSUER=https://issuer.smoke.invalid -e OAUTH_RESOURCE="$RESOURCE"
+wait_healthy
+check_oauth_wiring oauth
 
 echo "smoke: ok"
