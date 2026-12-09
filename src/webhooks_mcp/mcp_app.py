@@ -215,12 +215,16 @@ def build_mcp_app(
             scopes_supported=[REQUIRED_SCOPE],
         )
 
-        async def oauth_refusal(headers) -> tuple[int, str, str | None, str] | None:
+        def refused(status: int, error: str, challenge: str | None, reason: str):
+            log.info("mcp auth refused: mode=%s reason=%s", mode, reason)
+            return status, error, challenge
+
+        async def refusal(headers) -> tuple[int, str, str | None] | None:
             values = [v for k, v in headers if k == b"authorization"]
             if len(values) > 1:
-                return 401, "unauthorized", f"Bearer {meta}", "invalid"
+                return refused(401, "unauthorized", f"Bearer {meta}", "invalid")
             if not values:
-                return 401, "unauthorized", f"Bearer {meta}", "missing"
+                return refused(401, "unauthorized", f"Bearer {meta}", "missing")
             value = values[0]
             if expected is not None and hmac.compare_digest(value, expected):
                 return None
@@ -230,25 +234,18 @@ def build_mcp_app(
                 or not token.isascii()
                 or not _TOKEN_RE.fullmatch(token)
             ):
-                return 401, "unauthorized", f"Bearer {meta}", "invalid"
+                return refused(401, "unauthorized", f"Bearer {meta}", "invalid")
             try:
                 access = await verifier.verify_token(token.decode("ascii"))
             except IssuerUnavailable:
-                return 503, "issuer unavailable", None, "issuer_unavailable"
+                return refused(503, "issuer unavailable", None, "issuer_unavailable")
             if access is None:
-                return 401, "unauthorized", f'Bearer error="invalid_token", {meta}', "invalid"
+                challenge = f'Bearer error="invalid_token", {meta}'
+                return refused(401, "unauthorized", challenge, "invalid")
             if REQUIRED_SCOPE not in access.scopes:
                 challenge = f'Bearer error="insufficient_scope", scope="{REQUIRED_SCOPE}", {meta}'
-                return 403, "insufficient_scope", challenge, "scope"
+                return refused(403, "insufficient_scope", challenge, "scope")
             return None
-
-        async def refusal(headers) -> tuple[int, str, str | None] | None:
-            found = await oauth_refusal(headers)
-            if found is None:
-                return None
-            status, error, challenge, reason = found
-            log.info("mcp auth refused: mode=%s reason=%s", mode, reason)
-            return status, error, challenge
 
     else:
 
