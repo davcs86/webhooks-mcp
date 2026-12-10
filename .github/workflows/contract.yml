@@ -1,0 +1,34 @@
+# webhooks-mcp's own, beside the kit-owned ci.yml (which tenantkit check keeps as generated): the legacy contract's
+# checks on the kit image (scripts/contract-smoke.sh), on every pull request and on main.
+name: contract
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  contract-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f api/Dockerfile -t webhooks-mcp-api:contract .
+      - run: scripts/contract-smoke.sh webhooks-mcp-api:contract
+
+  # The runbook's rehearsal and rollback commands on volumes made from testdata/legacy, the source grown to the legacy
+  # store's 1 GiB budget; the import's peak memory must stay under 75% of 192m.
+  import-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -f api/Dockerfile -t webhooks-mcp-api:import .
+      - run: scripts/import-smoke.sh webhooks-mcp-api:import

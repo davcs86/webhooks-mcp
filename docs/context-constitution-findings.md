@@ -19,7 +19,7 @@ _None open._ The four rows re-verified on 2026-11-15 are under `## Resolved`.
 
 ## Dead / orphaned code
 
-_None._ All 32 constants in `constants.py` and all six documented env vars have a consumer (re-counted 2026-12-09; pinned by `tests/test_constants.py`).
+_None._ All 22 constants in `api/internal/wm/constants.go` have a consumer under `api/` (re-counted 2026-12-09; pinned by `api/internal/wm/constants_test.go`). `DefaultPageSize` was removed: the proto's `py_default` holds the page size default.
 
 ## Open questions (unresolved *why* — needs a maintainer)
 

@@ -1,0 +1,71 @@
+// tenantkit: generated, do not edit
+syntax = "proto3";
+
+package tenantkit.auth.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/davcs86/homelab-tenant-kit/go/gen/tenantkit/auth/v1;authv1";
+
+// Who may call a method. Every method must set exactly one rule.
+message Access {
+  oneof rule {
+    // Required permission, "<resource>:<action>", for example "report:read".
+    string permission = 1;
+    // Anyone may call, including anonymous callers. Must be true when set.
+    bool public = 2;
+    // Only the tenant's internal caller (service principal "internal") may call. Must be true when set.
+    bool service = 3;
+    // Any signed-in user may call, with no permission; services and anonymous callers may not. Must be true when set.
+    bool authenticated = 5;
+  }
+  // Marks a list method: it returns resources of this type. Only with permission, and
+  // not when a request field carries the resource option.
+  string resource_type = 4;
+}
+
+// Exposes a unary method as an MCP tool.
+message McpTool {
+  // What the tool does, written for the model that will call it. Must not be empty.
+  string description = 1;
+  // The Python function the compat MCP wire's schema titles name (mcp.wire: compat only): <py_function>Arguments and,
+  // with untyped_result, <py_function>DictOutput. Unset: the tool's name.
+  string py_function = 2;
+  // The compat MCP wire states the result as a Python dict[str, Any] (mcp.wire: compat only): its output schema is an
+  // open object titled <py_function>DictOutput. The result is still written from the response message.
+  bool untyped_result = 3;
+}
+
+// Marks the request field that carries the id of the resource the call acts on.
+message Resource {
+  // Resource type, for example "report".
+  string type = 1;
+}
+
+extend google.protobuf.MethodOptions {
+  Access access = 50001;
+  McpTool mcp_tool = 50002;
+}
+
+// How the compat MCP wire writes a result field (mcp.wire: compat); only on fields an MCP tool's result reaches.
+enum Presence {
+  // Not set: as ALWAYS.
+  PRESENCE_UNSPECIFIED = 0;
+  // Written even when unset, as its zero value.
+  PRESENCE_ALWAYS = 1;
+  // Left out when unset.
+  PRESENCE_OMIT_UNSET = 2;
+  // Written as null when unset.
+  PRESENCE_NULL_UNSET = 3;
+}
+
+extend google.protobuf.FieldOptions {
+  Resource resource = 50001;
+  Presence presence = 50002;
+  // A string field holding stored JSON, which the compat MCP wire writes as JSON, not as a string.
+  bool raw_json = 50003;
+  // The default of an MCP tool's request field under the compat MCP wire (mcp.wire: compat only), as a JSON literal of
+  // the field's type, for example "20": the input schema's default, and the value an absent argument takes before
+  // validation and dispatch. Without it the default is the proto zero value.
+  string py_default = 50004;
+}

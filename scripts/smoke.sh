@@ -1,167 +1,238 @@
 #!/usr/bin/env bash
-# Runs the image the way the edge does and asserts the public contract end to end.
+# tenantkit: generated, do not edit
+# Runs the API image hardened as the edge runs it and checks health, the admin CLI, signing in, the MCP listener and restarts.
+# The method, scope and tool it calls, and settings of the tenant's own, are from scripts/smoke-contract.sh.
+# Needs Linux, bash, curl and a Docker daemon.
 set -euo pipefail
 
-IMAGE="${1:?usage: smoke.sh <image-ref>}"
+IMAGE="${1:?usage: smoke.sh <api-image>}"
+CONTRACT="$(dirname "$0")/smoke-contract.sh"
+[ -f "$CONTRACT" ] || { echo "FAIL contract: ${CONTRACT} is missing; it is yours: name your method, scope and tool (the setup-tenant skill)" >&2; exit 1; }
+# A contract written before SMOKE_ENV existed sets none.
+SMOKE_ENV=()
+# shellcheck source-path=SCRIPTDIR source=smoke-contract.sh
+. "$CONTRACT"
+for v in SMOKE_GUARDED_METHOD SMOKE_GUARDED_BODY SMOKE_MCP_SCOPE SMOKE_MCP_TOOL SMOKE_MCP_TOOL_ARGS; do
+  [ -n "${!v:-}" ] || { echo "FAIL contract: ${v} is empty or unset in ${CONTRACT}" >&2; exit 1; }
+done
+case "$SMOKE_MCP_TOOL_ARGS" in
+"{"*"}") ;;
+*) echo "FAIL contract: SMOKE_MCP_TOOL_ARGS in ${CONTRACT} is not a JSON object" >&2; exit 1 ;;
+esac
+# The tenant's own settings, as -e NAME=value for every docker run of the API image; an entry's value is never printed.
+TENANT_ENV=()
+for v in "${SMOKE_ENV[@]}"; do
+  case "${v%%=*}" in
+  "$v" | "" | [!A-Za-z_]* | *[!A-Za-z0-9_]*) echo "FAIL contract: SMOKE_ENV in ${CONTRACT} has an entry that is not NAME=value" >&2; exit 1 ;;
+  esac
+  TENANT_ENV+=(-e "$v")
+done
+PORT="${SMOKE_PORT:-18080}"
+MCP_PORT="${SMOKE_MCP_PORT:-18081}"
+MCP_OUT="$(mktemp)"
+
 SUFFIX="$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-NAME="wm-smoke-${SUFFIX}"
-OAUTH_NAME="${NAME}-oauth"
-OAUTH_ONLY_NAME="${NAME}-oauth-only"
-CURRENT="$NAME"
-VOLUME="wm-smoke-${SUFFIX}"
-MCP="http://127.0.0.1:9100"
-INGEST="http://127.0.0.1:9101"
-KEY="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-ACCEPT='application/json, text/event-stream'
-RESOURCE="https://webhooks-mcp.smoke.invalid/mcp"
-META_URL="https://webhooks-mcp.smoke.invalid/.well-known/oauth-protected-resource/mcp"
+NAME="webhooks-mcp-smoke-${SUFFIX}"
+VOLUME="webhooks-mcp-smoke-${SUFFIX}"
+LEGACY="$(mktemp -d)"
+IMPORT_VOLUME="webhooks-mcp-smoke-import-${SUFFIX}"
+IMPORT_OUT="$(mktemp)"
+TOKEN="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+PERSON="smoke-${SUFFIX}"
+# Never fetched here: the API only compares the issuer the UI server names with OIDC_ISSUER.
+ISSUER="https://sso-${SUFFIX}.invalid"
+SSO_ENV=(-e "OIDC_ISSUER=${ISSUER}" -e "MCP_OAUTH_ISSUER=${ISSUER}" -e "MCP_OAUTH_RESOURCE=https://smoke-${SUFFIX}.invalid/mcp"
+  -e MCP_ACCEPT_ACCESS_TOKENS=true)
+HARDENED=(--read-only --cap-drop ALL --security-opt no-new-privileges --memory 96m)
 
 cleanup() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
-  docker rm -f "$OAUTH_NAME" >/dev/null 2>&1 || true
-  docker rm -f "$OAUTH_ONLY_NAME" >/dev/null 2>&1 || true
-  docker volume rm "$VOLUME" >/dev/null 2>&1 || true
+  docker volume rm "$VOLUME" "$IMPORT_VOLUME" >/dev/null 2>&1 || true
+  rm -rf "$LEGACY" "$IMPORT_OUT"
+  rm -f "$MCP_OUT"
 }
 trap cleanup EXIT
 
+pass() { echo "PASS $1"; }
+
 fail() {
-  echo "FAIL: $*" >&2
-  docker logs "$CURRENT" >&2 || true
+  echo "FAIL $1${2:+: $2}" >&2
+  docker logs "$NAME" >&2 || true
   exit 1
 }
 
 wait_healthy() {
   local _
   for _ in $(seq 1 30); do
-    if curl -fsS "$MCP/healthz" >/dev/null 2>&1 && curl -fsS "$INGEST/healthz" >/dev/null 2>&1; then
+    if curl -fsS "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1; then
+      pass "$1"
       return 0
     fi
     sleep 1
   done
-  fail "listeners did not become healthy within 30 s"
+  fail "$1" "no 200 from /healthz within 30 s"
 }
 
-status() {
-  curl -s -o /dev/null -w '%{http_code}' "$@"
+admin() {
+  docker run -i --rm --network none "${HARDENED[@]}" -v "$VOLUME":/data "${TENANT_ENV[@]}" "$IMAGE" admin "$@"
 }
 
-mcp_call() {
-  curl -sS -X POST "$MCP/mcp" \
-    -H "Authorization: Bearer $KEY" \
-    -H 'Content-Type: application/json' \
-    -H "Accept: $ACCEPT" \
-    -d "$1"
-}
+user="$(docker inspect --format '{{.Config.User}}' "$IMAGE")"
+[ "$user" = "10001:10001" ] || fail "image user" "got ${user}"
+pass "image runs as 10001:10001"
 
-list_events() {
-  mcp_call "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"list_events\",\"arguments\":{\"event_name\":\"$1\"}}}"
-}
+# A SQLite file holding one table, smoke_legacy_rows, and no tenantkit_schema_version (gzip, then base64), mounted
+# read-only as DATA_DIR under the kit's file name: serve refuses before the store opens, naming the file only.
+base64 -d <<<"H4sIAAAAAAACAwsO9MksSVVIyy/KTSxRMGZgYmBkZHBQUGBgYGAEYiYGBADxWdD4hAAjg97Uk7wgBuMyBiAaBWSBCEY2cX19xsSSxKSc1OLc/OzU+JzU9MTkyvii/PJiDAEm5yBXxxBXhRBHJx9XBQxpBY2k/JRKhRDXiBBNUNygxPIoGFEAAACalWsABAAA" |
+  gzip -dc >"${LEGACY}/webhooks-mcp.db"
+chmod 755 "$LEGACY"
+chmod 644 "${LEGACY}/webhooks-mcp.db"
+if out="$(docker run --rm --network none "${HARDENED[@]}" -v "${LEGACY}:/data:ro" -e INTERNAL_API_TOKEN="$TOKEN" \
+  "${TENANT_ENV[@]}" "$IMAGE" 2>&1)"; then
+  fail "legacy data" "serve started on a legacy file under the kit's name"
+fi
+grep -q "/data/webhooks-mcp.db has tables and no tenantkit_schema_version" <<<"$out" || fail "legacy data" "the refusal does not name the file: ${out}"
+if grep -q smoke_legacy_rows <<<"$out"; then fail "legacy data" "the refusal prints what the file holds"; fi
+pass "a legacy file under the kit's name refuses start"
 
-# Extra arguments (e.g. -e AUTH_MODE=...) go before the image.
-start_container() {
-  CURRENT="$1"
-  shift
-  docker run -d --name "$CURRENT" \
-    --read-only --cap-drop ALL --security-opt no-new-privileges --memory 192m \
-    -v "$VOLUME":/data \
-    -p 127.0.0.1:9100:9100 -p 127.0.0.1:9101:9101 \
-    -e INGEST_BASE_URLS='{"default":"http://127.0.0.1:9101"}' \
-    "$@" "$IMAGE" >/dev/null
+# The same file as IMPORT_FROM, mounted read-only: no importer knows it, so the import refuses, with no_importer from
+# the tenant-owned stub or source_unknown from a real importer, and serve stays up answering only /healthz, 503 with
+# the code, on the kit's listeners; both listeners and the one log line name the same code.
+docker run -d --name "$NAME" "${HARDENED[@]}" -v "${IMPORT_VOLUME}:/data" -v "${LEGACY}:/legacy:ro" -e IMPORT_FROM=/legacy \
+  -p "127.0.0.1:${PORT}:8080" -p "127.0.0.1:${MCP_PORT}:9100" -e INTERNAL_API_TOKEN="$TOKEN" \
+  "${SSO_ENV[@]}" "${TENANT_ENV[@]}" "$IMAGE" >/dev/null
+status=""
+for _ in $(seq 1 30); do
+  status="$(curl -sS -o "$IMPORT_OUT" -w '%{http_code}' "http://127.0.0.1:${PORT}/healthz" 2>/dev/null)" && break
+  sleep 1
+done
+code=""
+refused_on() {
+  local port="$1" c found=""
+  status="$(curl -sS -o "$IMPORT_OUT" -w '%{http_code}' "http://127.0.0.1:${port}/healthz")" || fail "import" "no answer on ${port}"
+  [ "$status" = 503 ] || fail "import" "/healthz on ${port} answered ${status}, want 503"
+  for c in no_importer source_unknown; do
+    if printf '{"status":"unavailable","reason":"%s"}\n' "$c" | cmp -s - "$IMPORT_OUT"; then found="$c"; fi
+  done
+  if [ -z "$found" ] || [ "${code:-$found}" != "$found" ]; then
+    fail "import" "/healthz on ${port} answered $(cat "$IMPORT_OUT")${code:+, want ${code}}"
+  fi
+  code="$found"
+  status="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${port}/")"
+  [ "$status" = 404 ] || fail "import" "/ on ${port} answered ${status}, want 404"
 }
-
-# Needs no live issuer: the protected resource metadata and the 401 challenge.
-check_oauth_wiring() {
-  local mode="$1" body code resp challenge
-  body="$(curl -sS -w '\n%{http_code}' "$MCP/.well-known/oauth-protected-resource/mcp")"
-  code="${body##*$'\n'}"
-  [ "$code" = "200" ] || fail "GET protected resource metadata ($mode): expected 200, got $code"
-  grep -Fq "\"resource\":\"$RESOURCE\"" <<<"$body" || fail "metadata lacks the configured resource ($mode)"
-  grep -Fq '"scopes_supported":["webhooks-mcp","groups","openid","profile"]' <<<"$body" \
-    || fail "metadata lacks the four advertised scopes ($mode)"
-  resp="$(curl -sS -D - -o /dev/null -w '%{http_code}' -X POST "$MCP/mcp" | tr -d '\r')"
-  code="${resp##*$'\n'}"
-  [ "$code" = "401" ] || fail "POST /mcp without credentials ($mode): expected 401, got $code"
-  challenge="$(printf '%s\n' "$resp" | sed -n 's/^[Ww][Ww][Ww]-[Aa][Uu][Tt][Hh][Ee][Nn][Tt][Ii][Cc][Aa][Tt][Ee]: //p')"
-  [ "$challenge" = "Bearer resource_metadata=\"$META_URL\"" ] \
-    || fail "401 lacks WWW-Authenticate with resource_metadata ($mode)"
-}
+refused_on "$PORT"
+refused_on "$MCP_PORT"
+[ "$(docker inspect --format '{{.State.Running}}' "$NAME")" = true ] || fail "import" "serve exited"
+refusals="$(docker logs "$NAME" 2>&1 | grep '"msg":"import refused"' || true)"
+if [ "$(grep -c . <<<"$refusals")" != 1 ] || ! grep -q "\"reason\":\"${code}\"" <<<"$refusals"; then
+  fail "import" "not one log line naming the refusal ${code}"
+fi
+docker rm -f "$NAME" >/dev/null
+pass "an import of a source the importer does not know refuses and serves only /healthz"
 
 docker volume create "$VOLUME" >/dev/null
-start_container "$NAME" -e MCP_AUTH_KEY="$KEY"
+docker run -d --name "$NAME" "${HARDENED[@]}" -v "$VOLUME":/data -p "127.0.0.1:${PORT}:8080" \
+  -p "127.0.0.1:${MCP_PORT}:9100" \
+  -e INTERNAL_API_TOKEN="$TOKEN" "${SSO_ENV[@]}" "${TENANT_ENV[@]}" "$IMAGE" >/dev/null
+wait_healthy "serve answers /healthz on a read-only root"
 
-wait_healthy
+logs="$(docker logs "$NAME" 2>&1)"
+grep -q '^{.*"msg":"listening"' <<<"$logs" || fail "logs" "no JSON line saying listening"
+pass "logs are JSON lines"
+grep -q '^{.*"msg":"listening".*"listener":"ingest"' <<<"$logs" || fail "logs" "no line saying listener ingest is listening"
+pass "listener ingest is listening"
 
-code="$(status -X POST "$MCP/mcp")"
-[ "$code" = "401" ] || fail "POST /mcp without key: expected 401, got $code"
+# Lines of `admin list` other than its header and the JSON log lines are users.
+users() {
+  local out
+  out="$(admin list)" || return 1
+  grep -v -e '^{' -e '^USERNAME' <<<"$out" || true
+}
 
-body="$(curl -sS -w '\n%{http_code}' -X POST "$INGEST/hooks" \
-  -H 'Content-Type: application/json' \
-  -d '{"event_name":"smoke.test","payload":{"ok":true}}')"
-code="${body##*$'\n'}"
-[ "$code" = "201" ] || fail "POST ingest /hooks: expected 201, got $code"
-case "$body" in
-  *'"duplicate":false'*) ;;
-  *) fail "POST ingest /hooks: body lacks \"duplicate\":false" ;;
-esac
+list="$(users)" || fail "admin list" "exit $?"
+[ -z "$list" ] || fail "no user at start" "admin list shows users"
+pass "no user exists until the first sign-in"
 
-code="$(status -X POST "$MCP/hooks" -H 'Content-Type: application/json' -d '{}')"
-[ "$code" = "404" ] || fail "POST mcp /hooks: expected 404, got $code"
-code="$(status -X POST "$INGEST/mcp" -H 'Content-Type: application/json' -d '{}')"
-[ "$code" = "404" ] || fail "POST ingest /mcp: expected 404, got $code"
+# The tenant's own roles.yaml decides the administrator's role: one that manages users, else any.
+roles="$(admin roles | grep -v '^{' | tail -n +2)" || fail "admin roles" "exit $?"
+ROLE="$(awk '$2 ~ /(^|,)tenantkit_users:manage(,|$)/ { print $1; exit }' <<<"$roles")"
+ROLE="${ROLE:-$(awk 'NR == 1 { print $1 }' <<<"$roles")}"
+[ -n "$ROLE" ] || fail "admin roles" "api/acl/roles.yaml declares no role"
 
-uid="$(docker exec "$NAME" id -u)"
-[ "$uid" = "10001" ] || fail "container uid: expected 10001, got $uid"
+# call POSTs stdin as JSON to an RPC (Connect protocol) as the UI server does, with a session if given.
+call() {
+  local headers=(-H "Content-Type: application/json" -H "Authorization: Bearer ${TOKEN}")
+  [ -z "${2:-}" ] || headers+=(-H "X-Session-Token: $2")
+  curl -fsS -X POST "${headers[@]}" --data-binary @- "http://127.0.0.1:${PORT}/$1"
+}
 
-init="$(mcp_call '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}')"
-case "$init" in
-  *'"serverInfo"'*) ;;
-  *) fail "MCP initialize returned no serverInfo" ;;
-esac
+# As the UI server does once the provider has proved the person: holding webhooks-mcp-admin makes an administrator.
+answer="$(printf '{"issuer":"%s","subject":"sub-%s","username":"%s","groups":["webhooks-mcp-%s"]}' "$ISSUER" "$SUFFIX" "$PERSON" "$ROLE" |
+  call tenantkit.identity.v1.SessionService/CreateOIDCSession)" || fail "sign in" "exit $?"
+session="$(sed -n 's/.*"sessionToken": *"\([^"]*\)".*/\1/p' <<<"$answer")"
+[ -n "$session" ] || fail "sign in" "no session token in the answer"
+list="$(users)" || fail "admin list" "exit $?"
+grep -q "^${PERSON} .*${ROLE}" <<<"$list" || fail "admin list" "${PERSON} with role ${ROLE} not listed"
+pass "the first sign-in through the provider, holding the ${ROLE} group, makes an administrator"
+answer="$(printf '{"issuer":"%s","subject":"sub-x%s","username":"x%s","groups":["other-%s"]}' "$ISSUER" "$SUFFIX" "$PERSON" "$ROLE" |
+  call tenantkit.identity.v1.SessionService/CreateOIDCSession 2>&1)" && fail "sign in" "a person in no role group signed in"
+pass "a person in no role group of this tenant is refused"
 
-stored_pattern='"ok": ?true'
-listed="$(list_events smoke.test)"
-grep -Eq "$stored_pattern" <<<"$listed" || fail "list_events lacks the stored payload"
+printf '%s\n' "$SMOKE_GUARDED_BODY" | call "$SMOKE_GUARDED_METHOD" "$session" >/dev/null || fail "guarded method" "exit $?"
+pass "a guarded method accepts the session"
 
-mint_reply="$(mcp_call '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"mint_webhook_url","arguments":{"label":"smoke"}}}')" \
-  || fail "mint_webhook_url call failed"
-minted_re='"urls": ?\{"default": ?"https?://[^/"]+(/hooks/(minted\.smoke-[a-z2-7]+))"'
-[[ $mint_reply =~ $minted_re ]] || fail "mint_webhook_url returned no default URL for a minted name"
-minted_path="${BASH_REMATCH[1]}"
-minted="${BASH_REMATCH[2]}"
-code="$(status -X POST "$INGEST$minted_path" -H 'Content-Type: application/json' -d '{"minted":true}')"
-[ "$code" = "201" ] || fail "POST ingest /hooks/{name}: expected 201, got $code"
-listed="$(list_events "$minted")"
-grep -Eq '"minted": ?true' <<<"$listed" || fail "list_events lacks the minted payload"
+# mcp POSTs the JSON-RPC request $2 to the MCP listener with bearer $1 (none when empty) and prints the status.
+mcp() {
+  local headers=(-H "Content-Type: application/json" -H "Accept: application/json, text/event-stream")
+  [ -z "$1" ] || headers+=(-H "Authorization: Bearer $1")
+  curl -sS -o "$MCP_OUT" -w '%{http_code}' -X POST "${headers[@]}" --data-binary "$2" "http://127.0.0.1:${MCP_PORT}/mcp"
+}
+
+list_tools='{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+[ "$(mcp "" "$list_tools")" = 401 ] || fail "mcp" "a request without a token was not refused with 401"
+pass "the MCP listener refuses a request without a token"
+[ "$(mcp "$TOKEN" "$list_tools")" = 401 ] || fail "mcp" "the internal token was not refused with 401"
+pass "the MCP listener refuses the internal token"
+status="$(curl -sS -o "$MCP_OUT" -w '%{http_code}' "http://127.0.0.1:${MCP_PORT}/healthz")"
+[ "$status" = 200 ] || fail "mcp" "/healthz on ${MCP_PORT} answered ${status}, want 200"
+printf '{"status":"ok"}' | cmp -s - "$MCP_OUT" || fail "mcp" "/healthz on ${MCP_PORT} answered $(cat "$MCP_OUT")"
+pass "the MCP listener answers /healthz without a token"
+status="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:${PORT}/mcp")"
+[ "$status" = 404 ] || fail "mcp" "the internal listener answered /mcp with ${status}"
+pass "the internal listener does not serve /mcp"
+meta="$(curl -fsS "http://127.0.0.1:${MCP_PORT}/.well-known/oauth-protected-resource/mcp")" || fail "mcp" "no metadata"
+grep -q '"groups"' <<<"$meta" || fail "mcp" "the protected-resource metadata does not list the groups scope"
+pass "the MCP listener's metadata asks for the groups scope"
+
+answer="$(printf '{"name":"smoke","scopes":["%s"],"ttl":"3600s"}\n' "$SMOKE_MCP_SCOPE" |
+  call tenantkit.identity.v1.AccessTokenService/CreateToken "$session")" || fail "create token" "exit $?"
+access="$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' <<<"$answer")"
+[ -n "$access" ] || fail "create token" "no token in the answer"
+call_tool="$(printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"%s","arguments":%s}}' \
+  "$SMOKE_MCP_TOOL" "$SMOKE_MCP_TOOL_ARGS")"
+[ "$(mcp "$access" "$call_tool")" = 200 ] || fail "mcp" "tools/call ${SMOKE_MCP_TOOL} was not answered with 200"
+if ! grep -q '"result"' "$MCP_OUT" || grep -q '"isError": *true' "$MCP_OUT"; then
+  fail "mcp" "${SMOKE_MCP_TOOL} failed: $(cat "$MCP_OUT")"
+fi
+pass "an access token calls the ${SMOKE_MCP_TOOL} tool"
+# The same arguments and one the tool does not declare.
+known="${SMOKE_MCP_TOOL_ARGS#\{}"
+known="${known%\}}"
+case "$known" in *[![:space:]]*) known+="," ;; esac
+unknown="$(printf '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"%s","arguments":{%s"smokeUnknown":1}}}' \
+  "$SMOKE_MCP_TOOL" "$known")"
+[ "$(mcp "$access" "$unknown")" = 200 ] || fail "mcp" "tools/call with an unknown argument was not answered with 200"
+if ! grep -q '"isError": *true' "$MCP_OUT" || ! grep -q 'Error executing tool '"${SMOKE_MCP_TOOL}"': INVALID_ARGUMENT: unknown argument \\"smokeUnknown\\"' "$MCP_OUT"; then
+  fail "mcp" "an unknown argument was not refused: $(cat "$MCP_OUT")"
+fi
+pass "the ${SMOKE_MCP_TOOL} tool refuses an unknown argument"
 
 docker restart "$NAME" >/dev/null
-wait_healthy
-listed="$(list_events smoke.test)"
-grep -Eq "$stored_pattern" <<<"$listed" || fail "event lost across container restart"
+wait_healthy "serve comes back after a restart"
+list="$(users)" || fail "admin list" "exit $?"
+grep -q "^${PERSON} " <<<"$list" || fail "restart" "${PERSON} lost"
+pass "the database survives a restart"
 
-start="$(date +%s)"
-rc="$(docker stop --time 10 "$NAME" >/dev/null && docker inspect --format '{{.State.ExitCode}}' "$NAME")"
-elapsed="$(($(date +%s) - start))"
-[ "$rc" = "0" ] || fail "docker stop: expected exit code 0, got $rc"
-[ "$elapsed" -lt 10 ] || fail "docker stop took ${elapsed}s (limit 10 s)"
-
-# OAuth wiring needs no live issuer: metadata, the 401 challenge and the static key.
-start_container "$OAUTH_NAME" -e MCP_AUTH_KEY="$KEY" -e AUTH_MODE=static+oauth \
-  -e OAUTH_ISSUER=https://issuer.smoke.invalid -e OAUTH_RESOURCE="$RESOURCE"
-wait_healthy
-
-check_oauth_wiring static+oauth
-
-init="$(mcp_call '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}')"
-case "$init" in
-  *'"serverInfo"'*) ;;
-  *) fail "static key in static+oauth: MCP initialize returned no serverInfo" ;;
-esac
-
-docker stop --time 10 "$OAUTH_NAME" >/dev/null
-# The edge's mode (WM-08): oauth with no static key.
-start_container "$OAUTH_ONLY_NAME" -e AUTH_MODE=oauth \
-  -e OAUTH_ISSUER=https://issuer.smoke.invalid -e OAUTH_RESOURCE="$RESOURCE"
-wait_healthy
-check_oauth_wiring oauth
-
-echo "smoke: ok"
+[ "$(docker inspect --format '{{.State.OOMKilled}}' "$NAME")" = "false" ] || fail "memory" "OOM-killed"
+pass "within 96m"

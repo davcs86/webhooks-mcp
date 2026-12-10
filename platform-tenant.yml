@@ -1,38 +1,43 @@
----
-# Env names and values, ports 9100/9101 and the ingest's 256 KiB cap are the app's contract (C1, C2, C4, C6; EDGE-11).
-# AUTH_MODE and OAUTH_* go together, with no MCP_AUTH_KEY (refused even empty); INGEST_BASE_URLS keeps its `default` key.
+# Manifest for the edge platform. Yours to extend; `tenantkit check` requires the entries your parts need.
+# Ports 9100/9101, the ingest's 256 KiB cap, the image and the OIDC client are the app's contract (docs/contracts.md).
 schema: 1
 name: webhooks-mcp
+# One directory group webhooks-mcp-<role> per role; a person needs one, and the group webhooks-mcp, to sign in.
+roles: [reader]
 images:
-  app: {repository: ghcr.io/davcs86/webhooks-mcp}
+  api: {repository: ghcr.io/davcs86/webhooks-mcp}
+secrets:
+  internal_api_token: {source: generated, kind: token, length: 48, min_length: 32}
 routes:
-  # The app reads the first X-Forwarded-For entry as source_ip (C5); never trust a proxy (EDGE-02).
+  # MCP clients reach the API's MCP listener only; its other listener is never routed.
   mcp:
-    service: app
+    service: api
     port: 9100
     kind: mcp
     path: /mcp
-    body_limit: 1MB
+    body_limit: 1048576
     flush: true
     rate_limits:
       - {name: mcp}
-  # Unauthenticated by design: tailnet-only, and the one private name the staging VM may reach.
-  ingest: {service: app, port: 9101, staging_vm: allow, body_limit: 262144}
+  # Unauthenticated by design: tailnet-only, and the one private name the staging VM may reach. The app reads the
+  # first X-Forwarded-For entry as source_ip (C5); never trust a proxy.
+  ingest: {service: api, port: 9101, staging_vm: allow, body_limit: 262144}
 oidc:
   - {client: mcp, name: claude, route: mcp, scopes: [webhooks-mcp, offline_access, openid, profile], groups: true, access_token: 5m, refresh_token: 720h}
-roles: [reader]
-# Declared for the kit rewrite (spec 7.1); the Python app reads no secret.
-secrets:
-  internal_api_token: {source: generated, kind: token, length: 48, min_length: 32}
 services:
-  app:
-    image: app
+  api:
+    image: api
     env:
-      AUTH_MODE: oauth
-      OAUTH_ISSUER: "${platform.sso_issuer}"
-      OAUTH_RESOURCE: "${route.mcp.origin}/mcp"
+      INTERNAL_API_TOKEN: "${secret.internal_api_token}"
+      OIDC_ISSUER: "${platform.sso_issuer}"
+      MCP_OAUTH_ISSUER: "${platform.sso_issuer}"
+      MCP_OAUTH_RESOURCE: "${route.mcp.origin}/mcp"
+      # Keeps its `default` key (WM-09).
       INGEST_BASE_URLS: {json: {default: "${route.ingest.origin}"}}
-    volumes: {data: /data}
+      # The legacy volume, mounted read-only, is imported once (spec 6.3); dropped when the mount retires.
+      IMPORT_FROM: /legacy
+      IMPORT_FILE: events.db
+    volumes: {data: /data, legacy: {path: /legacy, read_only: true}}
     needs_sso_issuer: true
     mem_limit: 192m
 probes:

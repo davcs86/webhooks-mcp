@@ -1,0 +1,16 @@
+# tenantkit: generated, do not edit
+version: v2
+inputs:
+  - directory: proto
+    exclude_paths:
+      - proto/tenantkit
+plugins:
+  - local: protoc-gen-go
+    out: .
+    opt: module=github.com/davcs86/webhooks-mcp
+  - local: protoc-gen-connect-go
+    out: .
+    opt: module=github.com/davcs86/webhooks-mcp
+  - local: protoc-gen-tenantkit
+    out: .
+    opt: [module=github.com/davcs86/webhooks-mcp, mcp_wire=compat]
