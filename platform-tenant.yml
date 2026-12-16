@@ -34,10 +34,7 @@ services:
       MCP_OAUTH_RESOURCE: "${route.mcp.origin}/mcp"
       # Keeps its `default` key (WM-09).
       INGEST_BASE_URLS: {json: {default: "${route.ingest.origin}"}}
-      # The legacy volume, mounted read-only, is imported once (spec 6.3); dropped when the mount retires.
-      IMPORT_FROM: /legacy
-      IMPORT_FILE: events.db
-    volumes: {data: /data, legacy: {path: /legacy, read_only: true}}
+    volumes: {data: /data}
     needs_sso_issuer: true
     mem_limit: 192m
 probes:

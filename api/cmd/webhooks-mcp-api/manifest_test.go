@@ -38,9 +38,7 @@ services:
       MCP_OAUTH_ISSUER: "${platform.sso_issuer}"
       MCP_OAUTH_RESOURCE: "${route.mcp.origin}/mcp"
       INGEST_BASE_URLS: {json: {default: "${route.ingest.origin}"}}
-      IMPORT_FROM: /legacy
-      IMPORT_FILE: events.db
-    volumes: {data: /data, legacy: {path: /legacy, read_only: true}}
+    volumes: {data: /data}
     needs_sso_issuer: true
     mem_limit: 192m
 probes:
