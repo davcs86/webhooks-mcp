@@ -10,6 +10,14 @@ on:
 permissions:
   contents: read
 
+
+# A pull request's new commit cancels the run of its previous one; a push to main groups by its own commit and is
+# never cancelled. ci.yml is kit-owned and gets the same block at the kit v1.4.2 upgrade; drop this one if these jobs
+# move into .github/workflows/tenant.yml (a called workflow shares the caller's group and would cancel itself).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   contract-smoke:
     runs-on: ubuntu-24.04
