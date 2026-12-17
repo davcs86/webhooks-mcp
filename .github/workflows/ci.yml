@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CODEGEN_IMAGE: ghcr.io/davcs86/homelab-tenant-kit/codegen:v1.5.0
+  CODEGEN_IMAGE: ghcr.io/davcs86/homelab-tenant-kit/codegen:v1.5.1
 
 jobs:
   contracts:
