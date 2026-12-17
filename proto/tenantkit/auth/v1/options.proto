@@ -36,6 +36,10 @@ message McpTool {
   bool untyped_result = 3;
 }
 
+// The method may be replayed by a UI's outbox: with an Idempotency-Key, a repeat returns the first answer. Not on a
+// streaming, public or service method.
+message Replay {}
+
 // Marks the request field that carries the id of the resource the call acts on.
 message Resource {
   // Resource type, for example "report".
@@ -45,6 +49,7 @@ message Resource {
 extend google.protobuf.MethodOptions {
   Access access = 50001;
   McpTool mcp_tool = 50002;
+  Replay replay = 50003;
 }
 
 // How the compat MCP wire writes a result field (mcp.wire: compat); only on fields an MCP tool's result reaches.

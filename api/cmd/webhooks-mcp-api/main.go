@@ -33,6 +33,7 @@ import (
 	"github.com/davcs86/homelab-tenant-kit/go/store"
 
 	aclfiles "github.com/davcs86/webhooks-mcp/api/acl"
+	"github.com/davcs86/webhooks-mcp/api/internal/hooks"
 	"github.com/davcs86/webhooks-mcp/api/internal/legacy"
 	"github.com/davcs86/webhooks-mcp/api/internal/listeners"
 	"github.com/davcs86/webhooks-mcp/api/internal/service"
@@ -90,6 +91,9 @@ type settings struct {
 
 type serveSettings struct {
 	InternalAPIToken string `env:"INTERNAL_API_TOKEN,required"`
+	// ServiceKeys are the keys of the tenant's keyed services, a secret: required when roles.yaml declares
+	// service_classes, refused when it does not, and never accepted by a Connect listener (spec 2026-12-09 §6.7).
+	ServiceKeys string `env:"SERVICE_KEYS"`
 }
 
 func main() {
@@ -121,6 +125,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 	if err != nil {
 		return err
 	}
+	// The tenant's user-created hook runs inside every creation's transaction: the admin CLI's, the admin RPCs', a first
+	// sign-in's and identity.CreateUserTx's.
+	identity.SetUserCreatedHook(hooks.UserCreated)
 	var db *store.DB
 	var lock *importer.Lock
 	defer func() {
@@ -145,6 +152,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			var s serveSettings
 			if err := config.Load(getenv, &s); err != nil {
 				return app.Runtime{}, err
+			}
+			serviceKeys, err := rpc.ParseServiceKeys(s.ServiceKeys, roles)
+			if err != nil {
+				return app.Runtime{}, fmt.Errorf("config: %w", err)
 			}
 			var ms mcp.Settings
 			if err := config.Load(getenv, &ms); err != nil {
@@ -188,7 +199,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			if err != nil {
 				return app.Runtime{}, err
 			}
-			jobs, checks, err := tasks.List(svc, app.Deps{DB: db, Log: log, Getenv: getenv})
+			// The tenant's tasks and listeners get the service keys and the kit's authorizer; the Connect chain's
+			// authenticators stay the internal token's and the sessions'.
+			deps := app.Deps{DB: db, Log: log, Getenv: getenv, ServiceKeys: serviceKeys, Authorizer: acl.NewAuthorizer(db, roles)}
+			jobs, checks, err := tasks.List(svc, deps)
 			if err != nil {
 				return app.Runtime{}, err
 			}
@@ -200,7 +214,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			})
 			// As uvicorn's limit_concurrency, the compat wire's cap also counts open connections, each request's own.
 			mcp.ConnectionCap(servers[len(servers)-1], mcpMaxConnections)
-			tenant, err := listeners.List(svc, app.Deps{DB: db, Log: log, Getenv: getenv, Checks: append([]health.Check{db.Check()}, checks...)})
+			deps.Checks = append([]health.Check{db.Check()}, checks...)
+			tenant, err := listeners.List(svc, deps)
 			if err != nil {
 				return app.Runtime{}, err
 			}
@@ -217,7 +232,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 				return err
 			}
 			return admincli.Run(ctx, admincli.Env{DB: db, Roles: roles, Stdin: stdin, Stdout: stdout, Stderr: stderr,
-				Sources: identitySources, AuthMode: cfg.AuthMode}, args)
+				Sources: identitySources, AuthMode: cfg.AuthMode, RoleLoss: hooks.RoleLoss, PreChange: hooks.PreChange}, args)
 		},
 		Migrate: func(ctx context.Context) error {
 			if err := importer.RefuseWhilePending(ctx, cfg.DataDir, "webhooks-mcp.db"); err != nil {
@@ -331,7 +346,8 @@ func newAPIMux(db *store.DB, roles acl.RoleSet, svc *service.Service, internalTo
 	if err != nil {
 		return nil, err
 	}
-	admin, err := adminsvc.New(db, roles, authMode, log, adminsvc.WithoutLocalSource())
+	admin, err := adminsvc.New(db, roles, authMode, log, adminsvc.WithRoleLossHook(hooks.RoleLoss),
+		adminsvc.WithPreChangeHook(hooks.PreChange), adminsvc.WithoutLocalSource())
 	if err != nil {
 		return nil, err
 	}
@@ -342,7 +358,8 @@ func newAPIMux(db *store.DB, roles acl.RoleSet, svc *service.Service, internalTo
 		}
 		methods[procedure] = rule
 	}
-	chain := rpc.NewHandler(methods, []rpc.Authenticator{internal, sessions}, acl.NewAuthorizer(db, roles), rpc.WithLogger(log))
+	chain := rpc.NewHandler(methods, []rpc.Authenticator{internal, sessions}, acl.NewAuthorizer(db, roles), rpc.WithLogger(log),
+		rpc.WithReplay(db))
 	mux := http.NewServeMux()
 	mux.Handle(apiv1connect.NewWebhooksMcpServiceHandler(svc, chain))
 	mux.Handle(identityv1connect.NewSessionServiceHandler(sessionService, chain))
@@ -369,7 +386,9 @@ func newMCPHandler(db *store.DB, roles acl.RoleSet, svc *service.Service, s mcp.
 	// The store check only: the tenant's checks belong to the API listener's /healthz.
 	guard.Health = health.Handler(db.Check())
 	guard.Compat = true
-	chain := rpc.NewHandler(methods, guard.Authenticators, acl.NewAuthorizer(db, roles), rpc.WithLogger(log))
+	// Idempotency-Key is refused here (no session principal), so a replay method's rpc.ReplayTx is a plain transaction.
+	chain := rpc.NewHandler(methods, guard.Authenticators, acl.NewAuthorizer(db, roles), rpc.WithLogger(log),
+		rpc.WithReplay(db))
 	mux := http.NewServeMux()
 	mux.Handle(apiv1connect.NewWebhooksMcpServiceHandler(svc, chain))
 	server, err := mcp.NewServer(tools, mcp.ConnectDispatcher(mux), mcp.WithCompat(mcp.Compat{ServerName: "webhooks-mcp"}))

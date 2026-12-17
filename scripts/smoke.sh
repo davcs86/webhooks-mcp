@@ -8,8 +8,9 @@ set -euo pipefail
 IMAGE="${1:?usage: smoke.sh <api-image>}"
 CONTRACT="$(dirname "$0")/smoke-contract.sh"
 [ -f "$CONTRACT" ] || { echo "FAIL contract: ${CONTRACT} is missing; it is yours: name your method, scope and tool (the setup-tenant skill)" >&2; exit 1; }
-# A contract written before SMOKE_ENV existed sets none.
+# A contract written before SMOKE_ENV or SMOKE_SERVICES existed sets none.
 SMOKE_ENV=()
+SMOKE_SERVICES=()
 # shellcheck source-path=SCRIPTDIR source=smoke-contract.sh
 . "$CONTRACT"
 for v in SMOKE_GUARDED_METHOD SMOKE_GUARDED_BODY SMOKE_MCP_SCOPE SMOKE_MCP_TOOL SMOKE_MCP_TOOL_ARGS; do
@@ -21,9 +22,11 @@ case "$SMOKE_MCP_TOOL_ARGS" in
 esac
 # The tenant's own settings, as -e NAME=value for every docker run of the API image; an entry's value is never printed.
 TENANT_ENV=()
+OWN_SERVICE_KEYS=""
 for v in "${SMOKE_ENV[@]}"; do
   case "${v%%=*}" in
   "$v" | "" | [!A-Za-z_]* | *[!A-Za-z0-9_]*) echo "FAIL contract: SMOKE_ENV in ${CONTRACT} has an entry that is not NAME=value" >&2; exit 1 ;;
+  SERVICE_KEYS) OWN_SERVICE_KEYS=1 ;;
   esac
   TENANT_ENV+=(-e "$v")
 done
@@ -43,7 +46,39 @@ PERSON="smoke-${SUFFIX}"
 ISSUER="https://sso-${SUFFIX}.invalid"
 SSO_ENV=(-e "OIDC_ISSUER=${ISSUER}" -e "MCP_OAUTH_ISSUER=${ISSUER}" -e "MCP_OAUTH_RESOURCE=https://smoke-${SUFFIX}.invalid/mcp"
   -e MCP_ACCEPT_ACCESS_TOKENS=true)
-HARDENED=(--read-only --cap-drop ALL --security-opt no-new-privileges --memory 96m)
+# The limit the edge runs the API at: services.api.mem_limit of platform-tenant.yml.
+MEMORY="$(cd "$(dirname "$0")/.." && go tool tenantkit manifest mem-limit api)" ||
+  { echo "FAIL manifest: services.api.mem_limit could not be read from platform-tenant.yml" >&2; exit 1; }
+HARDENED=(--read-only --cap-drop ALL --security-opt no-new-privileges --memory "$MEMORY")
+# serve needs SERVICE_KEYS while api/acl/roles.yaml declares service_classes: unless SMOKE_ENV gives its own, every
+# serve gets a throwaway key of each class, under the class's name, and of each service the contract's SMOKE_SERVICES
+# names (name:class). No key is printed.
+SERVICE_ENV=()
+if [ -z "$OWN_SERVICE_KEYS" ]; then
+  CLASSES="$(cd "$(dirname "$0")/.." && go tool tenantkit roles service-classes)" ||
+    { echo "FAIL roles: the service classes could not be read from api/acl/roles.yaml" >&2; exit 1; }
+  KEYS="" NAMED=" "
+  for class in $CLASSES; do
+    KEYS+="${KEYS:+,}\"${class}\":{\"key\":\"$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')\",\"class\":\"${class}\"}"
+    NAMED+="${class} "
+  done
+  for service in "${SMOKE_SERVICES[@]}"; do
+    name="${service%%:*}" class="${service#*:}"
+    valid=1
+    case "$service" in *:*) ;; *) valid="" ;; esac
+    case "$name" in "" | [!a-z]* | *[!a-z0-9_.-]*) valid="" ;; esac
+    [ "${#name}" -le 64 ] || valid=""
+    case " ${CLASSES//$'\n'/ } " in *" ${class} "*) ;; *) valid="" ;; esac
+    case "$NAMED" in *" ${name} "*) valid="" ;; esac
+    if [ -z "$valid" ]; then
+      echo "FAIL contract: SMOKE_SERVICES in ${CONTRACT} has an entry that is not name:class with a service name, a declared class and a name not used before" >&2
+      exit 1
+    fi
+    KEYS+=",\"${name}\":{\"key\":\"$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')\",\"class\":\"${class}\"}"
+    NAMED+="${name} "
+  done
+  [ -z "$KEYS" ] || SERVICE_ENV=(-e "SERVICE_KEYS={${KEYS}}")
+fi
 
 cleanup() {
   docker rm -f "$NAME" >/dev/null 2>&1 || true
@@ -88,7 +123,7 @@ base64 -d <<<"H4sIAAAAAAACAwsO9MksSVVIyy/KTSxRMGZgYmBkZHBQUGBgYGAEYiYGBADxWdD4hA
 chmod 755 "$LEGACY"
 chmod 644 "${LEGACY}/webhooks-mcp.db"
 if out="$(docker run --rm --network none "${HARDENED[@]}" -v "${LEGACY}:/data:ro" -e INTERNAL_API_TOKEN="$TOKEN" \
-  "${TENANT_ENV[@]}" "$IMAGE" 2>&1)"; then
+  "${SERVICE_ENV[@]}" "${TENANT_ENV[@]}" "$IMAGE" 2>&1)"; then
   fail "legacy data" "serve started on a legacy file under the kit's name"
 fi
 grep -q "/data/webhooks-mcp.db has tables and no tenantkit_schema_version" <<<"$out" || fail "legacy data" "the refusal does not name the file: ${out}"
@@ -100,7 +135,7 @@ pass "a legacy file under the kit's name refuses start"
 # the code, on the kit's listeners; both listeners and the one log line name the same code.
 docker run -d --name "$NAME" "${HARDENED[@]}" -v "${IMPORT_VOLUME}:/data" -v "${LEGACY}:/legacy:ro" -e IMPORT_FROM=/legacy \
   -p "127.0.0.1:${PORT}:8080" -p "127.0.0.1:${MCP_PORT}:9100" -e INTERNAL_API_TOKEN="$TOKEN" \
-  "${SSO_ENV[@]}" "${TENANT_ENV[@]}" "$IMAGE" >/dev/null
+  "${SSO_ENV[@]}" "${SERVICE_ENV[@]}" "${TENANT_ENV[@]}" "$IMAGE" >/dev/null
 status=""
 for _ in $(seq 1 30); do
   status="$(curl -sS -o "$IMPORT_OUT" -w '%{http_code}' "http://127.0.0.1:${PORT}/healthz" 2>/dev/null)" && break
@@ -134,7 +169,7 @@ pass "an import of a source the importer does not know refuses and serves only /
 docker volume create "$VOLUME" >/dev/null
 docker run -d --name "$NAME" "${HARDENED[@]}" -v "$VOLUME":/data -p "127.0.0.1:${PORT}:8080" \
   -p "127.0.0.1:${MCP_PORT}:9100" \
-  -e INTERNAL_API_TOKEN="$TOKEN" "${SSO_ENV[@]}" "${TENANT_ENV[@]}" "$IMAGE" >/dev/null
+  -e INTERNAL_API_TOKEN="$TOKEN" "${SSO_ENV[@]}" "${SERVICE_ENV[@]}" "${TENANT_ENV[@]}" "$IMAGE" >/dev/null
 wait_healthy "serve answers /healthz on a read-only root"
 
 logs="$(docker logs "$NAME" 2>&1)"
@@ -178,7 +213,6 @@ pass "the first sign-in through the provider, holding the ${ROLE} group, makes a
 answer="$(printf '{"issuer":"%s","subject":"sub-x%s","username":"x%s","groups":["other-%s"]}' "$ISSUER" "$SUFFIX" "$PERSON" "$ROLE" |
   call tenantkit.identity.v1.SessionService/CreateOIDCSession 2>&1)" && fail "sign in" "a person in no role group signed in"
 pass "a person in no role group of this tenant is refused"
-
 printf '%s\n' "$SMOKE_GUARDED_BODY" | call "$SMOKE_GUARDED_METHOD" "$session" >/dev/null || fail "guarded method" "exit $?"
 pass "a guarded method accepts the session"
 
@@ -235,4 +269,4 @@ grep -q "^${PERSON} " <<<"$list" || fail "restart" "${PERSON} lost"
 pass "the database survives a restart"
 
 [ "$(docker inspect --format '{{.State.OOMKilled}}' "$NAME")" = "false" ] || fail "memory" "OOM-killed"
-pass "within 96m"
+pass "within ${MEMORY}"

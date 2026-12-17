@@ -21,6 +21,14 @@ pushed by commit, and only if the commit is still `main`'s head, it also moves e
 a re-run of an older commit leaves `:main` alone and says so in the summary. Each pushed digest is printed in the run's
 summary. Nothing else is published: no other tag, no release.
 
+The last job, `CI Gate` (v1.4.2), needs every other job of `ci.yml` and passes only when each of them succeeded (a
+skipped one fails it). It is the one status check `main`'s ruleset requires, from GitHub Actions: its name stays the
+same whatever jobs your configuration renders. Your own CI jobs (a contract test, an import smoke) go in
+`.github/workflows/tenant.yml`, a reusable workflow of yours that `ci.yml` calls with `contents: read` and no secret, so
+the gate covers them too; move a workflow file of your own there, or call it from there
+(`uses: ./.github/workflows/<file>.yml`, itself `on: workflow_call`). A workflow file that `tenant.yml` does not call
+is not part of the gate. `go tool tenantkit check` refuses a `tenant.yml` that is missing or not `on: workflow_call`.
+
 ## Steps
 
 1. **Before merging,** run the core of what CI runs, so `main` stays releasable:

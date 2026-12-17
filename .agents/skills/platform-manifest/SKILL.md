@@ -32,6 +32,45 @@ updating the tenant; the platform decides where it runs and under which host nam
 - With `ldap: true` the platform sets every `LDAP_*` setting on the service keyed `api` and mounts the directory's
   CA itself: the manifest must not set or mount them.
 - With `sso` or `ldap`, `roles:` lists every role in `api/acl/roles.yaml` (the `add-role-or-permission` skill).
+- `AUTH_MODE: "${setting.auth_mode}"` goes to every service that reads it: `api` and `ui` as generated, and any service
+  of your own that runs the API image's admin CLI (a profile service such as `admin`), so the CLI refuses and allows
+  what the API does. `check` accepts env beyond the generated entries.
+- Each `bind` variable of `tenantkit.yaml` (but a `when_unset: all` one) is passed to `api`: a new manifest writes it
+  empty (all interfaces, or an off listener unstarted); give it an address or a setting such as
+  `API_ADDR: "${setting.api_addr}"`. `check` names a missing one.
+- With `audit: {usernames: hashed}`, `secrets:` declares the generated `audit_key` and `api` gets
+  `AUDIT_KEY: "${secret.audit_key}"`; `check` names both.
+- `SERVICE_KEYS`, needed when `api/acl/roles.yaml` declares `service_classes`, is an object setting whose value the
+  platform's registry gives (adding a caller is instance configuration), passed whole as JSON:
+
+  ```yaml
+  settings:
+    service_keys:
+      type: object
+      schema:
+        type: object
+        additionalProperties:
+          type: object
+          additionalProperties: false
+          required: [key, class]
+          properties:
+            key: {type: string, minLength: 32}
+            class: {type: string, enum: [app]}
+  services:
+    api:
+      env:
+        SERVICE_KEYS: {json: "${setting.service_keys}"}
+  ```
+
+  Each entry is `{"<name>": {"key": "<at least 32 characters>", "class": "<a service_classes class>"}}`; `serve`
+  refuses an unknown class or field, a name given twice, the name `internal` and a short key, naming the service and
+  never a key. A setting with no default needs its registry value before the first deploy. The manifest is the one
+  place a tenant sets it: the kit's smoke and end-to-end scripts give the API they start a throwaway key of each
+  class.
+- With `ui: {offline: true}` the UI's route keeps `body_limit: 64KB` or more (generated so): the outbox uploads up to
+  56 KB at once. `check` names a route below it.
+- The UI's `mem_limit` is yours (128m as generated); `check` accepts any value the platform's schema does, and the UI
+  smoke runs at it.
 
 ## Steps
 
