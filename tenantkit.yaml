@@ -1,4 +1,4 @@
-kit: v1.5.0
+kit: v1.5.1
 name: webhooks-mcp
 repository: github.com/davcs86/webhooks-mcp
 image: {registry: ghcr.io/davcs86, repositories: {api: ghcr.io/davcs86/webhooks-mcp}}

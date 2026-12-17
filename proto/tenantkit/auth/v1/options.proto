@@ -40,6 +40,10 @@ message McpTool {
 // streaming, public or service method.
 message Replay {}
 
+// The method reads the Idempotency-Key header itself: the chain passes it through untouched and never replays the call.
+// Not beside replay.
+message OwnIdempotencyKey {}
+
 // Marks the request field that carries the id of the resource the call acts on.
 message Resource {
   // Resource type, for example "report".
@@ -50,6 +54,7 @@ extend google.protobuf.MethodOptions {
   Access access = 50001;
   McpTool mcp_tool = 50002;
   Replay replay = 50003;
+  OwnIdempotencyKey own_idempotency_key = 50004;
 }
 
 // How the compat MCP wire writes a result field (mcp.wire: compat); only on fields an MCP tool's result reaches.

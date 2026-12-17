@@ -26,6 +26,9 @@ and serves Connect, gRPC, gRPC-Web and, when marked, MCP alike. Files whose firs
 - A method an offline screen's outbox sends (`ui: {offline: true}`) is also replay-marked,
   `(tenantkit.auth.v1.replay) = {}`, and does all its work inside `rpc.ReplayTx`; code generation refuses the mark on
   a streaming method and beside `public` or `service`. The `add-offline-screen` skill shows the method and its test.
+- The chain refuses any other call carrying an `Idempotency-Key` header (`idempotency_key_not_supported`). A method
+  that reads that header itself, for its own deduplication, is marked `(tenantkit.auth.v1.own_idempotency_key) = {}`:
+  its handler gets the header as sent and nothing is replayed. Code generation refuses it beside `replay`.
 
 ## Steps
 
