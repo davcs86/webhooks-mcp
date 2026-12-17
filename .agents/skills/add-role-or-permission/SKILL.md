@@ -160,8 +160,9 @@ check, else their last sign-in, else the import. Two things to know:
 transaction, for the rows every user of yours needs, such as a profile. `u.ID` is the new user, `u.Username` their
 folded username and `u.Roles` the roles they hold at creation, sorted: the `--role` values of the admin CLI's
 `create`, the roles of the `CreateUser` RPC or of your own `identity.CreateUserTx`, or the roles a first sign-in's
-groups give under `external_accounts: provision`. A user made with `create-external` holds none yet: their roles come
-from their groups when they first sign in, which is not a creation. Write through `tx` only; an error fails the
+groups give under `external_accounts: provision`. For a user made with `create-external` it runs at their first
+sign-in through the provider or directory (v1.5.2), in that sign-in's transaction, with the roles their groups give;
+an error there fails that sign-in, and the next one runs it again. Write through `tx` only; an error fails the
 creation and rolls back everything, the user included. Assigning a role later does not call it. The generated
 `main.go` installs it with `identity.SetUserCreatedHook(hooks.UserCreated)`, so your own `identity.CreateUserTx` runs
 it too: move a row your code writes after `CreateUserTx` into the hook, or it is written twice.
