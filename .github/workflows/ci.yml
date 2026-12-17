@@ -9,8 +9,14 @@ on:
 permissions:
   contents: read
 
+# One run per pull request: a new push cancels the run before it. A push to main is grouped by its own commit, so it
+# never cancels another run and is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
-  CODEGEN_IMAGE: ghcr.io/davcs86/homelab-tenant-kit/codegen:v1.1.0
+  CODEGEN_IMAGE: ghcr.io/davcs86/homelab-tenant-kit/codegen:v1.5.0
 
 jobs:
   contracts:
@@ -81,6 +87,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The smokes read their memory limits from platform-tenant.yml with go tool tenantkit.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
       - run: shellcheck scripts/*.sh
       - run: docker build -f api/Dockerfile --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t webhooks-mcp-api:ci .
       - name: The image carries this commit as its revision label
@@ -115,3 +126,34 @@ jobs:
             test "$main" = "$sha"
           }
           move_main ghcr.io/davcs86/webhooks-mcp
+
+  # The tenant's own jobs, in the tenant-owned reusable workflow .github/workflows/tenant.yml, with no secret.
+  tenant:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tenant.yml
+
+  # The one check a ruleset requires: green only when every other job here succeeded, whatever jobs this ci.yml holds.
+  # A skipped job fails it too: every job runs on every event this workflow runs on, so a skip means a job it needs did
+  # not succeed, or a condition kept it from running. It needs every other job of this file (TestCIGateNeedsEveryJob),
+  # the tenant's workflow's caller included.
+  gate:
+    name: CI Gate
+    if: always()
+    needs: [contracts, api, image, tenant]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jobs="$(jq -r 'keys | join(", ")' <<<"$RESULTS")"
+          [ -n "$jobs" ] || { echo "the gate needs no job" >&2; exit 1; }
+          failed="$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<<"$RESULTS")"
+          if [ -n "$failed" ]; then
+            echo "Not every job succeeded:" >&2
+            echo "$failed" >&2
+            exit 1
+          fi
+          echo "Every job succeeded: ${jobs}"

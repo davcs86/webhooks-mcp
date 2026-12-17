@@ -23,6 +23,9 @@ and serves Connect, gRPC, gRPC-Web and, when marked, MCP alike. Files whose firs
   `buf breaking` against the base branch. A breaking change is a new `v2` package.
 - Never check permissions in the method and never write a second handler for the same operation: the chain decided.
 - An internal failure returns `internal error` to the caller and logs the cause; never log request content.
+- A method an offline screen's outbox sends (`ui: {offline: true}`) is also replay-marked,
+  `(tenantkit.auth.v1.replay) = {}`, and does all its work inside `rpc.ReplayTx`; code generation refuses the mark on
+  a streaming method and beside `public` or `service`. The `add-offline-screen` skill shows the method and its test.
 
 ## Steps
 
@@ -46,7 +49,18 @@ and serves Connect, gRPC, gRPC-Web and, when marked, MCP alike. Files whose firs
 
    With `acl: {resource_grants: true}` in `tenantkit.yaml`, mark the field that carries the resource's id with
    `[(tenantkit.auth.v1.resource) = {type: "item"}]` so a grant on that one item can allow the call, and give a list
-   method `resource_type: "item"` beside its permission; it then reads `rpc.VisibleFromContext(ctx)` to filter.
+   method `resource_type: "item"` beside its permission; it then reads `rpc.VisibleFromContext(ctx)` to filter. Only a
+   top-level field of the request counts, a singular string or integer, one per request and never beside
+   `resource_type` (code generation refuses the others; an option on a nested message's field is ignored). It is
+   validated before any authorization: bound every id with the same rule, so an invalid id is `invalid_argument`
+   whether the item exists or not.
+
+   When `api/acl/roles.yaml` marks the type `resource_types: {item: {deny_as_not_found: true}}` (the
+   `add-role-or-permission` skill), a caller who could hold grants on items but holds none on this one, or names one
+   that does not exist, gets `not_found` with the fixed message "not found" before the method runs, and their list
+   that shows nothing succeeds empty; every other refusal stays `permission_denied`. When the method itself finds no
+   row of that type, return the same bytes, `connect.NewError(connect.CodeNotFound, errors.New("not found"))`, never a
+   message that tells a missing item from a hidden one.
 
 2. **Generate.** Run `go tool tenantkit gen`. It rewrites `gen/` (Go stubs, the access table, permission constants
    such as `apiv1.PermItemWrite`) and, with a UI, `ui/src/lib/gen/`. Commit both.
@@ -72,9 +86,16 @@ and serves Connect, gRPC, gRPC-Web and, when marked, MCP alike. Files whose firs
    }
    ```
 
+   A refusal the caller acts on (a taken title, a limit, try again later) is `rpc.Refuse(code, "title_taken",
+   ...)`: its message is exactly that lower_snake name, which the UI matches on, and `rpc.WithField("title")`,
+   `rpc.WithRetryAfter(d)` and `rpc.WithQuota(subject)` add google.rpc `BadRequest`, `RetryInfo` and `QuotaFailure`
+   details. The UI server reads them with `refusalOf(err)` from `@hom3lab/tenant-kit-server`: `{code, name, field,
+   retryAfterSeconds, quota}`.
+
 5. **Test through the chain,** in `api/internal/service/service_test.go`, with its `newEnv`, `signIn` and `as`
    helpers: the call succeeds for a role holding the permission, is `permission_denied` for a person without it and
-   `invalid_argument` for a request that breaks a rule.
+   `invalid_argument` for a request that breaks a rule. On a `deny_as_not_found` type, also test that an item the
+   caller holds no grant on and an item that does not exist give the same code and message.
 
    ```go
    func TestMemberCannotRenameItem(t *testing.T) {

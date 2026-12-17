@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,6 +50,23 @@ const testInternalToken = "test-internal-token-0123456789abcdef"
 
 // testIssuer stands for the platform's provider; the UI server proves its sign-ins, so nothing fetches it here.
 const testIssuer = "https://sso.example.test"
+
+// testServiceKeys is a SERVICE_KEYS serve accepts: empty while roles.yaml declares no service_classes, else a key of
+// each class, so the serve tests pass whatever classes the tenant declares.
+var testServiceKeys = func() string {
+	roles, err := acl.LoadRoles(aclfiles.FS, "roles.yaml")
+	if err != nil {
+		return ""
+	}
+	var entries []string
+	for _, class := range slices.Sorted(maps.Keys(roles.ServiceClasses())) {
+		entries = append(entries, `"`+class+`": {"key": "test-service-key-0123456789abcdef-`+class+`", "class": "`+class+`"}`)
+	}
+	if len(entries) == 0 {
+		return ""
+	}
+	return "{" + strings.Join(entries, ", ") + "}"
+}()
 
 func openDB(t *testing.T) (*store.DB, acl.RoleSet) {
 	t.Helper()
@@ -215,6 +233,40 @@ func TestEveryNonPublicMethodRefusesAnonymousCallers(t *testing.T) {
 	}
 }
 
+// TestEveryMethodRefusesAnOversizedBody (kit v1.4.2): the API reads at most rpc.MaxRequestBytes (1 MiB) of a request.
+// A body one byte over is refused with resource_exhausted (HTTP 429) for every method, before any credential is
+// read; a body at the cap gets past the cap, to the method's own answer.
+func TestEveryMethodRefusesAnOversizedBody(t *testing.T) {
+	srv, _ := newServer(t)
+	methods := maps.Clone(apiv1.Methods)
+	maps.Copy(methods, identityv1.Methods)
+	body := func(size int) string {
+		const head, tail = `{"padding":"`, `"}`
+		return head + strings.Repeat("p", size-len(head)-len(tail)) + tail
+	}
+	post := func(procedure, body string) (int, string) {
+		res, err := http.Post(srv.URL+procedure, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, string(b)
+	}
+	for procedure := range methods {
+		status, answer := post(procedure, body(rpc.MaxRequestBytes+1))
+		if status != http.StatusTooManyRequests || !strings.Contains(answer, `"code":"resource_exhausted"`) {
+			t.Errorf("%s, one byte over the cap: status %d, %.200s; want 429 resource_exhausted", procedure, status, answer)
+		}
+		if status, answer = post(procedure, body(rpc.MaxRequestBytes)); strings.Contains(answer, "resource_exhausted") {
+			t.Errorf("%s, at the cap: status %d, %.200s", procedure, status, answer)
+		}
+	}
+}
+
 // ssoSignIn asks CreateOIDCSession, as the UI server does once the provider has proved the person.
 func ssoSignIn(t *testing.T, srv *httptest.Server, subject, username string, groups ...string) (*identityv1.CreateOIDCSessionResponse, error) {
 	t.Helper()
@@ -291,7 +343,7 @@ func TestAdminCreatesNoPasswordWithoutPasswordSignIn(t *testing.T) {
 func TestServeRefusesTwoIssuers(t *testing.T) {
 	getenv := func(k string) string {
 		return map[string]string{"DATA_DIR": t.TempDir(),
-			"INTERNAL_API_TOKEN": "short", "OIDC_ISSUER": testIssuer, "MCP_OAUTH_ISSUER": testIssuer + "/other",
+			"SERVICE_KEYS": testServiceKeys, "INTERNAL_API_TOKEN": "short", "OIDC_ISSUER": testIssuer, "MCP_OAUTH_ISSUER": testIssuer + "/other",
 			"MCP_OAUTH_RESOURCE": "https://webhooks-mcp.example.test/mcp"}[k]
 	}
 	err := run(context.Background(), []string{"serve"}, getenv, nil, io.Discard, io.Discard)
@@ -304,7 +356,7 @@ func TestServeRefusesTwoIssuers(t *testing.T) {
 func TestServeNeedsOIDCIssuerUnlessLocal(t *testing.T) {
 	getenv := func(k string) string {
 		return map[string]string{"DATA_DIR": t.TempDir(),
-			"INTERNAL_API_TOKEN": testInternalToken, "AUTH_MODE": "oidc"}[k]
+			"SERVICE_KEYS": testServiceKeys, "INTERNAL_API_TOKEN": testInternalToken, "AUTH_MODE": "oidc"}[k]
 	}
 	err := run(context.Background(), []string{"serve"}, getenv, nil, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "OIDC_ISSUER") {
@@ -369,7 +421,7 @@ func TestServeRefusesWhenAHeldRoleIsRenamed(t *testing.T) {
 	defer cancel()
 	sc := store.Config{Driver: "sqlite", DataDir: t.TempDir(), Name: "webhooks-mcp"}
 	env := map[string]string{"DATA_DIR": sc.DataDir}
-	maps.Copy(env, map[string]string{"INTERNAL_API_TOKEN": testInternalToken, "OIDC_ISSUER": testIssuer})
+	maps.Copy(env, map[string]string{"SERVICE_KEYS": testServiceKeys, "INTERNAL_API_TOKEN": testInternalToken, "OIDC_ISSUER": testIssuer})
 	roles, err := acl.LoadRoles(aclfiles.FS, "roles.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -414,12 +466,80 @@ func TestServeRefusesWhenAHeldRoleIsRenamed(t *testing.T) {
 
 func TestServeRefusesAShortInternalToken(t *testing.T) {
 	getenv := func(k string) string {
-		return map[string]string{"DATA_DIR": t.TempDir(), "INTERNAL_API_TOKEN": "short",
+		return map[string]string{"DATA_DIR": t.TempDir(), "SERVICE_KEYS": testServiceKeys, "INTERNAL_API_TOKEN": "short",
 			"OIDC_ISSUER": testIssuer}[k]
 	}
 	err := run(context.Background(), []string{"serve"}, getenv, nil, io.Discard, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "INTERNAL_API_TOKEN") || strings.Contains(err.Error(), "short") {
 		t.Fatalf("err %v: want a refusal naming INTERNAL_API_TOKEN that does not echo the token", err)
+	}
+}
+
+// TestServeRefusesServiceKeysWithoutClasses: SERVICE_KEYS (spec 2026-12-09 §6.7, OQ-8) is refused while roles.yaml
+// declares no service_classes, and required once it does; the refusal names the variable, never a key.
+func TestServeRefusesServiceKeysWithoutClasses(t *testing.T) {
+	roles, err := acl.LoadRoles(aclfiles.FS, "roles.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const key = "service-key-never-echoed-0123456789abcdef"
+	keys, want := `{"relay": {"key": "`+key+`", "class": "app"}}`, "SERVICE_KEYS is set, but roles.yaml declares no service_classes"
+	if roles.HasServiceClasses() {
+		keys, want = "", "SERVICE_KEYS is required: roles.yaml declares service_classes"
+	}
+	getenv := func(k string) string {
+		return map[string]string{"DATA_DIR": t.TempDir(), "INTERNAL_API_TOKEN": testInternalToken,
+			"SERVICE_KEYS": keys, "OIDC_ISSUER": testIssuer}[k]
+	}
+	// A serve that does not refuse runs until the context ends, and then the test fails.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err = run(ctx, []string{"serve"}, getenv, nil, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), key) {
+		t.Fatalf("err %v: want a refusal containing %q that holds no key", err, want)
+	}
+}
+
+// TestConnectRefusesServiceKey: a service key is for the tenant's own listeners (spec 2026-12-09 §6.7). On the Connect
+// listener every method answers a call bearing one Unauthenticated, as a bearer token and as Basic name:key, since
+// its authenticators are the internal token's and the sessions'.
+func TestConnectRefusesServiceKey(t *testing.T) {
+	srv, _ := newServer(t)
+	roles, err := acl.LoadRoles(aclfiles.FS, "roles.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name, key = "relay-test", "service-key-for-a-tenant-listener-0123456789"
+	// With service_classes, the key is a real one, which a tenant listener's ServiceKeys accept.
+	if classes := slices.Sorted(maps.Keys(roles.ServiceClasses())); len(classes) > 0 {
+		keys, err := rpc.ParseServiceKeys(`{"`+name+`": {"key": "`+key+`", "class": "`+classes[0]+`"}}`, roles)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := keys.Authenticate(name, key); !ok {
+			t.Fatalf("the key of class %s does not authenticate on a tenant listener", classes[0])
+		}
+	}
+	methods := maps.Clone(apiv1.Methods)
+	maps.Copy(methods, identityv1.Methods)
+	for procedure := range methods {
+		for _, auth := range []string{"Bearer " + key, "Basic " + base64.StdEncoding.EncodeToString([]byte(name+":"+key))} {
+			req, err := http.NewRequest(http.MethodPost, srv.URL+procedure, strings.NewReader("{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", auth)
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusUnauthorized || !strings.Contains(string(body), `"code":"unauthenticated"`) {
+				t.Errorf("%s with %s: status %d %s, want 401 unauthenticated", procedure, strings.Fields(auth)[0], res.StatusCode, body)
+			}
+		}
 	}
 }
 
@@ -487,7 +607,7 @@ func TestServeRefusesLegacyData(t *testing.T) {
 			before := dataDirState(t, data)
 			// A short token: without the refusal, serve would stop at it rather than serve.
 			getenv := func(k string) string {
-				return map[string]string{"DATA_DIR": data, "IMPORT_FILE": "legacy.db", "INTERNAL_API_TOKEN": "short"}[k]
+				return map[string]string{"DATA_DIR": data, "IMPORT_FILE": "legacy.db", "SERVICE_KEYS": testServiceKeys, "INTERNAL_API_TOKEN": "short"}[k]
 			}
 			for _, args := range [][]string{{"serve"}, {"admin", "list"}, {"migrate"}, {"migrate", "--import-status"}} {
 				err := run(ctx, args, getenv, strings.NewReader(""), io.Discard, io.Discard)
@@ -514,7 +634,7 @@ func TestServeRefusesWhileTheImportLockIsHeld(t *testing.T) {
 	defer lock.Release()
 	getenv := func(k string) string {
 		// A short token: without the lock, serve would stop at it rather than serve.
-		return map[string]string{"DATA_DIR": data, "INTERNAL_API_TOKEN": "short", "OIDC_ISSUER": testIssuer}[k]
+		return map[string]string{"DATA_DIR": data, "SERVICE_KEYS": testServiceKeys, "INTERNAL_API_TOKEN": "short", "OIDC_ISSUER": testIssuer}[k]
 	}
 	err = run(context.Background(), []string{"serve"}, getenv, nil, io.Discard, io.Discard)
 	if !errors.Is(err, importer.ErrLocked) {
@@ -568,7 +688,7 @@ func TestNoImportWithoutImportFrom(t *testing.T) {
 	data := t.TempDir()
 	getenv := func(k string) string {
 		// A short token: serve stops at it, after the import step.
-		return map[string]string{"DATA_DIR": data, "INTERNAL_API_TOKEN": "short", "OIDC_ISSUER": testIssuer}[k]
+		return map[string]string{"DATA_DIR": data, "SERVICE_KEYS": testServiceKeys, "INTERNAL_API_TOKEN": "short", "OIDC_ISSUER": testIssuer}[k]
 	}
 	if err := run(ctx, []string{"serve"}, getenv, nil, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "INTERNAL_API_TOKEN") {
 		t.Fatalf("serve: err %v, want the short token refused", err)

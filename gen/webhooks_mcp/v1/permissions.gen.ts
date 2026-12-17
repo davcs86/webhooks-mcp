@@ -2,3 +2,4 @@
 
 export const PermEventMint = "event:mint";
 export const PermEventRead = "event:read";
+export const replayProcedures: readonly string[] = [];

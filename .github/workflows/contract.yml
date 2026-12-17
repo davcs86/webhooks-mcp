@@ -1,22 +1,12 @@
-# webhooks-mcp's own, beside the kit-owned ci.yml (which tenantkit check keeps as generated): the legacy contract's
-# checks on the kit image (scripts/contract-smoke.sh), on every pull request and on main.
+# webhooks-mcp's own: the legacy contract's checks on the kit image (scripts/contract-smoke.sh) and the import smoke.
+# .github/workflows/tenant.yml calls it, so it runs under ci.yml's CI Gate.
 name: contract
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
-
-
-# A pull request's new commit cancels the run of its previous one; a push to main groups by its own commit and is
-# never cancelled. ci.yml is kit-owned and gets the same block at the kit v1.4.2 upgrade; drop this one if these jobs
-# move into .github/workflows/tenant.yml (a called workflow shares the caller's group and would cancel itself).
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   contract-smoke:
