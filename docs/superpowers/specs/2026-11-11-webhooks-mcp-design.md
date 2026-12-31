@@ -246,8 +246,8 @@ caught here; and a person removed from the group keeps an issued access token un
 spec § 4.11) and keeps refreshing for as long as the issuer allows: Authelia v4.39.28 kept refreshing after removal from
 the group (xstockstrat 345 spike (d), `context.md`; SSO spec S4). The edge closes that gap without a change here (SSO
 spec § 4.11, owner 2026-11-27): the Claude.ai client's access tokens live 5 min, and revocation is removing
-`david_claude` from `sso_people`, which stops its refresh (S24). Authelia's bearer check was rejected (S27: it accepts
-only opaque tokens, which this service cannot verify).
+the connector's own account from `sso_people`, which stops its refresh (S24). Authelia's bearer check was rejected (S27:
+it accepts only opaque tokens, which this service cannot verify).
 
 **Request check.** `McpEndpoint` stays the one place a request is accepted or refused **(call)**. It does not use the
 SDK's `BearerAuthBackend`/`RequireAuthMiddleware`: that backend matches the scheme case-insensitively (WM-08 requires the
